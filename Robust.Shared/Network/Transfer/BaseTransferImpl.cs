@@ -13,7 +13,7 @@ using Robust.Shared.Utility;
 
 namespace Robust.Shared.Network.Transfer;
 
-internal abstract class BaseTransferImpl(ISawmill sawmill, BaseTransferManager parent, INetChannel channel) : IDisposable
+internal abstract partial class BaseTransferImpl(ISawmill sawmill, BaseTransferManager parent, INetChannel channel) : IDisposable // Starlight-edit
 {
     // Custom framing format is as follows.
     // <header message>
@@ -66,12 +66,17 @@ internal abstract class BaseTransferImpl(ISawmill sawmill, BaseTransferManager p
         out long transferId,
         out ChannelWriter<ArraySegment<byte>> channel)
     {
+        // Starlight-start
+        if (ValidateHeader(data.Span) is { } headerError)
+            RejectTransfer(headerError);
+        // Starlight-end
+
         ParseHeader(data.Span, out flags, out transferId, out var key);
 
         if (!_receivingChannels.TryGetValue(transferId, out channel!))
         {
             if ((flags & TransferFlags.Start) == 0)
-                throw new ProtocolViolationException($"Received data for unknown transfer {transferId}");
+                RejectTransfer($"Received data for unknown transfer {transferId}"); // Starlight-edit
 
             DebugTools.Assert(key != null);
 
