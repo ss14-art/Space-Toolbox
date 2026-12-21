@@ -365,9 +365,7 @@ namespace Robust.Server.GameObjects
                 {
                     case EntityMessageType.SystemMessage:
                         var msg = message.SystemMessage;
-                        var sessionType = typeof(EntitySessionMessage<>).MakeGenericType(msg.GetType());
-                        var sessionMsg =
-                            Activator.CreateInstance(sessionType, new EntitySessionEventArgs(player), msg)!;
+                        var sessionMsg = CreateSessionMessage(new EntitySessionEventArgs(player), msg);
                         ReceivedSystemMessage?.Invoke(this, msg);
                         ReceivedSystemMessage?.Invoke(this, sessionMsg);
                         return;
