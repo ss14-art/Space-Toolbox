@@ -36,7 +36,8 @@ internal abstract partial class BaseTransferImpl(ISawmill sawmill, BaseTransferM
     protected long OutgoingIdCounter;
     public int MaxChannelCount = int.MaxValue;
 
-    private readonly Dictionary<long, ChannelWriter<ArraySegment<byte>>> _receivingChannels = [];
+    private readonly Dictionary<long, Channel<ArraySegment<byte>>> _receivingChannels = [];
+    internal const int MaxQueuedReceiveChunks = 4096;
 
     private readonly SemaphoreSlim _socketSemaphore = new(1, 1);
     internal readonly BaseTransferManager Parent = parent;
@@ -60,6 +61,25 @@ internal abstract partial class BaseTransferImpl(ISawmill sawmill, BaseTransferM
         Parent.TransferReceived(key, Channel, stream);
     }
 
+    protected int QueuedReceiveChunks()
+    {
+        var total = 0;
+        foreach (var channel in _receivingChannels.Values)
+        {
+            if (channel.Reader.CanCount)
+                total += channel.Reader.Count;
+        }
+
+        return total;
+    }
+
+    private void RejectTransfer(string reason)
+    {
+        Sawmill.Warning($"Disconnecting client {Channel}: {reason}");
+        Channel.Disconnect(reason);
+        throw new ProtocolViolationException(reason);
+    }
+
     protected void HandleHeaderReceived(
         ReadOnlyMemory<byte> data,
         out TransferFlags flags,
@@ -73,7 +93,11 @@ internal abstract partial class BaseTransferImpl(ISawmill sawmill, BaseTransferM
 
         ParseHeader(data.Span, out flags, out transferId, out var key);
 
-        if (!_receivingChannels.TryGetValue(transferId, out channel!))
+        if (_receivingChannels.TryGetValue(transferId, out var existingChannel))
+        {
+            channel = existingChannel.Writer;
+        }
+        else
         {
             if ((flags & TransferFlags.Start) == 0)
                 RejectTransfer($"Received data for unknown transfer {transferId}"); // Starlight-edit
@@ -96,7 +120,7 @@ internal abstract partial class BaseTransferImpl(ISawmill sawmill, BaseTransferM
                 });
 
             channel = fullChannel.Writer;
-            _receivingChannels.Add(transferId, channel);
+            _receivingChannels.Add(transferId, fullChannel);
 
             TransferReceived(key, fullChannel.Reader);
         }
@@ -421,7 +445,7 @@ internal abstract partial class BaseTransferImpl(ISawmill sawmill, BaseTransferM
     {
         foreach (var channel in _receivingChannels.Values)
         {
-            channel.Complete();
+            channel.Writer.Complete();
         }
     }
 
