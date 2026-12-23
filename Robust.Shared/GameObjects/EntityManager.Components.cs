@@ -1025,18 +1025,8 @@ namespace Robust.Shared.GameObjects
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public T GetComponent<T>(EntityUid uid) where T : IComponent
         {
-            if (CompIdx.GetDense<T>())
-                return (T) _entTraitJaggedArray[DenseComponent<T>.Index][uid.Id];
-
-            var dict = _entTraitArray[CompIdx.ArrayIndex<T>()];
-            DebugTools.Assert(dict != null, $"Unknown component: {typeof(T).Name}");
-            if (dict.TryGetValue(uid, out var comp))
-            {
-                if (!comp.Deleted)
-                {
-                    return (T)comp;
-                }
-            }
+            if (TryGetComponent<T>(uid, out var component))
+                return component;
 
             throw new KeyNotFoundException($"Entity {uid} does not have a component of type {typeof(T)}");
         }
@@ -2109,11 +2099,10 @@ namespace Robust.Shared.GameObjects
         [Pure]
         public TComp1 GetComponent(EntityUid uid)
         {
-            if (_jaggedArray != null)
-                return (TComp1) _jaggedArray[uid.Id];
-
-            if (_traitDict.TryGetValue(uid, out var comp) && !comp.Deleted)
-                return (TComp1) comp;
+            // Removing the last component in a dense bucket releases its backing array.
+            // The raw indexer assumes that the slot is still allocated.
+            if (TryGetComponent(uid, out var component))
+                return component;
 
             throw new KeyNotFoundException($"Entity {uid} does not have a component of type {typeof(TComp1)}");
         }
@@ -2121,15 +2110,7 @@ namespace Robust.Shared.GameObjects
         /// <inheritdoc cref="GetComponent"/>
         [MethodImpl(MethodImplOptions.AggressiveInlining), Pure]
         public Entity<TComp1> Get(EntityUid uid)
-        {
-            if (_jaggedArray != null)
-                return new Entity<TComp1>(uid, (TComp1) _jaggedArray[uid.Id]);
-
-            if (_traitDict.TryGetValue(uid, out var comp) && !comp.Deleted)
-                return new Entity<TComp1>(uid, (TComp1) comp);
-
-            throw new KeyNotFoundException($"Entity {uid} does not have a component of type {typeof(TComp1)}");
-        }
+            => new(uid, GetComponent(uid));
 
         /// <summary>
         ///     Gets <typeparamref name="TComp1"/> for an entity, if it's present.
