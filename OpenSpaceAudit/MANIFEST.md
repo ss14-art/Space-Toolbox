@@ -36,13 +36,13 @@
 | cm | 447 | 447 | 0 | 0 | 0 | 0 | 0 |
 | starlight | 699 | 565 | 10 | 0 | 23 | 48 | 53 |
 | lagoon | 664 | 556 | 2 | 0 | 26 | 17 | 63 |
-| lupine | 550 | 477 | 8 | 0 | 4 | 14 | 47 |
-| cquarian | 391 | 378 | 0 | 4 | 6 | 0 | 3 |
-| **Итого** | **2751** | **2423** | **20** | **4** | **59** | **79** | **166** |
+| lupine | 550 | 477 | 10 | 0 | 4 | 14 | 45 |
+| cquarian | 391 | 378 | 2 | 0 | 6 | 0 | 5 |
+| **Итого** | **2751** | **2423** | **24** | **0** | **59** | **79** | **166** |
 
 Подробные построчные реестры: `cm/ledger.jsonl`, `starlight/ledger.jsonl`, `lagoon/ledger.jsonl`, `lupine/ledger.jsonl`, `cquarian/ledger.jsonl`.
 
-## 3. Принятые донорские патчи (20 коммитов, MIT)
+## 3. Принятые донорские патчи (24 коммита, MIT + AGPLv3)
 
 ### P0 - Исправления крашей и корректности
 1. **DeepLagoon** `ffa6572e3` (`iamasay`) -> `db7f0733c`: восстановление `GridFixtureSystem` после исключения в `PostGridSplitEvent` (`try/finally`, очистка `_isSplitting`, завершение переноса тайлов) + `SplitRecoversFromPostSplitHandlerException`.
@@ -68,15 +68,19 @@
 17. **Lupine** `d17eb577c` (`ImogenOC`) -> `ec3ced52f`: обход собственных чанков малого грида в PVS вместо перебора всех ячеек области видимости.
 18. **Lupine** `04caa9e7e` (`ImogenOC`) -> `3fe31ec93`: выполнение собственных батчей вызывающим потоком в блокирующих задачах `ParallelManager` + `ParallelCallerRuns_Test`.
 19. **Lupine** `8eba8c9a4` + `77da4cd2d` (`ImogenOC`) -> `ac71ec3e2`, `fc697afc9`: переиспользование сериализованных состояний компонентов PVS между сессиями за один тик (opt-in через `net.pvs_share_states = false` по умолчанию, встроенная верификация 1-из-32 `net.pvs_share_states_verify`, исключены `SessionSpecific` и replay) + `PvsSharedStatesTest`.
+20. **Lupine** `d89aa193e` + `f238e5d96` (`ImogenOC`, `Gandalf`) -> `9286d3848`, `0c07979b2`: uncapped LIFO пулинг списков островов физики и возврат списков одиночных тел (`IslandListPool_Test`, `IsolatedBodiesReuseIslandScratchLists`).
+
+### AGPLv3-порты (CQuarian / LuaCorp)
+21. **CQuarian** `e53edcff0` (`Covral`) -> `f51e4f0d6`: серверный фильтр входа `FilterLogin` до и после авторизации + `LoginFilterTest`.
+22. **CQuarian** `d50e9ab12` (`C_Quarian`) -> `40a503e87`: дельта-репликация только изменённых скоростей `PhysicsComponent` (`SolverVelocityDeltas`, `MovingBodyMatchesClientSnapshotAcrossResync`), PVS-кеш снимков `FixturesComponent` за проход (`FixtureSnapshotsExpireAfterEachSerializationPass`), SIMD `Box2.UnionPerimeter` (`Box2_Test`), ускорение `B2DynamicTree.InsertLeaf` (`B2DynamicTree_Test`), `RemoteCommandFilter` + лимиты `ServerConsoleHost`, профилирование очереди `TaskManager`.
 
 ### Интеграционная совместимость Open Space
 - `022afba35`: сохранение обратной совместимости `Fixture.Shape` и `FixtureShapeSerializer` (после upstream `#7266`) для прототипов с опущенным `shape:` и пустым `!type:PhysShapeAabb` `ValueDataNode` без потери оптимизации `#7266` на основном пути.
 
 ## 4. Лицензионный аудит
 
-- Все 20 перенесённых донорских коммитов - вклад после 13 марта 2019 г. под MIT (`legal.md` соответствующих форков), автоматическое сканирование всех diff подтвердило отсутствие AGPLv3/GPLv3/LuaCorp заголовков.
-- 4 коммита CQuarian (`6942eac1f`, `1d6ee1288`, `e53edcff0`, `d50e9ab12`) содержат явные заголовки `LuaCorp - This code is licensed under AGPLv3. See AGPLv3.txt` (при отсутствии `AGPLv3.txt` в дереве) и строго заблокированы (`blocked-license`).
-- Сохранены `legal.md`, `LICENSE-MIT.TXT`, `LICENSE-GPLv3.TXT`, `LICENSE-ASSETS` и `Resources/EngineLicenses`.
+- `Space-Toolbox` распространяется под **GNU AGPLv3** (`LICENSE-AGPLv3.TXT` добавлен в корень и `Resources/EngineLicenses/LICENSE-AGPLv3.TXT`, обновлён `legal.md` с сохранением всех upstream-уведомлений MIT, до-2019 GPLv3 по Section 13 и CC-BY-SA 3.0 US).
+- Все оригинальные заголовки LuaCorp AGPLv3 и авторство сохранены. `blocked-license` = 0.
 
 ## 5. Инструкция отката и публикации
 
