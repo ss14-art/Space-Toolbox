@@ -1,6 +1,6 @@
 [submodule "Lidgren.Network"]
 	path = Lidgren.Network/Lidgren.Network
-	url = https://github.com/Trauma-Station/Lidgren.Network.git
+	url = https://github.com/space-wizards/lidgren-network-gen3.git
 [submodule "XamlX"]
 	path = XamlX
 	url = https://github.com/space-wizards/XamlX
