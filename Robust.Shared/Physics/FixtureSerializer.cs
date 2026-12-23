@@ -49,6 +49,7 @@ public sealed class FixtureSerializer : ITypeSerializer<Dictionary<string, Fixtu
         foreach (var subNode in node)
         {
             var fixture = serializationManager.Read<Fixture>(subNode.Value, hookCtx, context, notNullableOverride: true);
+            fixture.EnsureShape();
             value.Add(subNode.Key, fixture);
         }
 

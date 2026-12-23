@@ -56,8 +56,15 @@ namespace Robust.Shared.Physics.Dynamics
         [NonSerialized]
         internal IBroadPhase? ProxyTree;
 
-        [DataField("shape", required: true, customTypeSerializer: typeof(FixtureShapeSerializer))]
+        [DataField("shape", customTypeSerializer: typeof(FixtureShapeSerializer))]
         public IPhysShape Shape { get; private set; } = default!;
+
+        private static readonly PolygonShape DefaultBoxShape = (PolygonShape) ConvertAabb(new PhysShapeAabb());
+
+        internal void EnsureShape()
+        {
+            Shape ??= new PolygonShape(DefaultBoxShape);
+        }
 
         [NonSerialized]
         public EntityUid Owner;
