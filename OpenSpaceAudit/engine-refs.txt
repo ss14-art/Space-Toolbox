@@ -1,0 +1,51 @@
+EngineBaseline 62d7c07fa68b0cd9a1e20bae2e0b05381fa57b04
+160000 commit 6c3a686df493e17e8161dcc806a0fcadcb4cbd5b	Lidgren.Network/Lidgren.Network
+160000 commit 2b6a7db8d85166b345302e446a8492a213fc92aa	Robust.LoaderApi
+160000 commit 8d9b5a8c670cf410308f85e3914373d848ccf698	XamlX
+160000 commit f8f5135dbcb6d1c1638043966d7a7c620676b5f8	cefglue
+[submodule "Lidgren.Network"]
+	path = Lidgren.Network/Lidgren.Network
+	url = https://github.com/Trauma-Station/Lidgren.Network.git
+[submodule "XamlX"]
+	path = XamlX
+	url = https://github.com/space-wizards/XamlX
+[submodule "Robust.LoaderApi"]
+	path = Robust.LoaderApi
+	url = https://github.com/space-wizards/Robust.LoaderApi.git
+[submodule "cefglue"]
+	path = cefglue
+	url = https://github.com/space-wizards/cefglue.git
+QuietSync 915c7873c3947e7e7c3ab3b100ce703e90703469
+160000 commit 91c7089f43fed9e8044d64c8d4d1012c28ea86bb	Lidgren.Network/Lidgren.Network
+160000 commit 2b6a7db8d85166b345302e446a8492a213fc92aa	Robust.LoaderApi
+160000 commit 8d9b5a8c670cf410308f85e3914373d848ccf698	XamlX
+160000 commit f8f5135dbcb6d1c1638043966d7a7c620676b5f8	cefglue
+[submodule "Lidgren.Network"]
+	path = Lidgren.Network/Lidgren.Network
+	url = https://github.com/Trauma-Station/Lidgren.Network.git
+[submodule "XamlX"]
+	path = XamlX
+	url = https://github.com/space-wizards/XamlX
+[submodule "Robust.LoaderApi"]
+	path = Robust.LoaderApi
+	url = https://github.com/space-wizards/Robust.LoaderApi.git
+[submodule "cefglue"]
+	path = cefglue
+	url = https://github.com/space-wizards/cefglue.git
+upstream/master 4d2a65d99dd158c2c50c2a8d5c31d3ef4b9f10c3
+160000 commit 5c62ba0f57f5f4216b7287654dfb972a3fe7ea66	Lidgren.Network/Lidgren.Network
+160000 commit 2b6a7db8d85166b345302e446a8492a213fc92aa	Robust.LoaderApi
+160000 commit 8d9b5a8c670cf410308f85e3914373d848ccf698	XamlX
+160000 commit f8f5135dbcb6d1c1638043966d7a7c620676b5f8	cefglue
+[submodule "Lidgren.Network"]
+	path = Lidgren.Network/Lidgren.Network
+	url = https://github.com/space-wizards/lidgren-network-gen3.git
+[submodule "XamlX"]
+	path = XamlX
+	url = https://github.com/space-wizards/XamlX
+[submodule "Robust.LoaderApi"]
+	path = Robust.LoaderApi
+	url = https://github.com/space-wizards/Robust.LoaderApi.git
+[submodule "cefglue"]
+	path = cefglue
+	url = https://github.com/space-wizards/cefglue.git
