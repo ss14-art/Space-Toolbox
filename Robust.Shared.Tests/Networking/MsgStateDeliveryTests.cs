@@ -20,9 +20,11 @@ public sealed class MsgStateDeliveryTests
         using var context = new ZStdCompressionContext();
         using var payload = ZStdPayload.Create(stream, context, MsgState.CompressionThreshold);
         Assert.That(payload.IsCompressed, Is.EqualTo(length > MsgState.CompressionThreshold));
-        var peer = new NetPeer(new NetPeerConfiguration("msg-state-delivery-test"));
         var msg = new MsgState { Payload = payload, ReliableSize = 1 };
-        var packet = peer.CreateMessage(msg.EstimateBufferSize());
+        // Creating a NetPeer probes the host network even without starting it.
+        // Construct only the same packet buffer used by NetPeer.CreateMessage.
+        var packet = (NetOutgoingMessage) Activator.CreateInstance(typeof(NetOutgoingMessage), nonPublic: true)!;
+        packet.Data = new byte[msg.EstimateBufferSize()];
         packet.Write((byte) 0); // Match NetManager's one-byte message identifier.
         Assert.That(msg.ShouldSendReliably(), Is.False);
         msg.WriteToBuffer(packet, null!); // The serialized payload needs no serializer at this stage.
