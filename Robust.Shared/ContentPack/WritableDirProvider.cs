@@ -26,6 +26,7 @@ namespace Robust.Shared.ContentPack
         private static readonly Regex ShortNameRegex = new("~[0-9]");
 
         private readonly bool _hideRootDir;
+        private readonly string _originalRoot;
         private readonly WritablePathProtection _protectedPaths;
 
         public string RootDir { get; }
@@ -45,16 +46,20 @@ namespace Robust.Shared.ContentPack
         /// </param>
         public WritableDirProvider(DirectoryInfo rootDir, bool hideRootDir, params ResPath[] protectedPaths)
         {
-            // FullName does not have a trailing separator, and we MUST have a separator.
-            RootDir = rootDir.FullName + Path.DirectorySeparatorChar.ToString();
+            // SafeGetResourcePath expects a trailing separator, including on subprovider roots.
+            RootDir = Path.EndsInDirectorySeparator(rootDir.FullName)
+                ? rootDir.FullName
+                : rootDir.FullName + Path.DirectorySeparatorChar;
+            _originalRoot = RootDir;
             _hideRootDir = hideRootDir;
             _protectedPaths = new WritablePathProtection(protectedPaths, GetFullPath, Path.DirectorySeparatorChar);
         }
 
-        private WritableDirProvider(DirectoryInfo rootDir, bool hideRootDir, WritablePathProtection protectedPaths)
-            : this(rootDir, hideRootDir)
+        private WritableDirProvider(DirectoryInfo rootDir, WritableDirProvider parent)
+            : this(rootDir, parent._hideRootDir)
         {
-            _protectedPaths = protectedPaths;
+            _originalRoot = parent._originalRoot;
+            _protectedPaths = parent._protectedPaths;
         }
 
         #region File Access
@@ -71,6 +76,7 @@ namespace Robust.Shared.ContentPack
         {
             var fullPath = GetFullPath(path);
             CheckRemovable(path, fullPath);
+            CheckLinkSegments(path, fullPath);
 
             HidePathErrors(path.ToString(),
                 () =>
@@ -161,11 +167,12 @@ namespace Robust.Shared.ContentPack
             // Check every segment against the original root before creating a new validation root.
             var fullPath = GetFullPath(path);
             CheckSafeName(path, fullPath);
+            CheckLinkSegments(path, fullPath);
             if (!Directory.Exists(fullPath))
                 throw new FileNotFoundException();
 
             var dirInfo = new DirectoryInfo(fullPath);
-            return new WritableDirProvider(dirInfo, _hideRootDir, _protectedPaths);
+            return new WritableDirProvider(dirInfo, this);
         }
 
         /// <inheritdoc />
@@ -181,6 +188,7 @@ namespace Robust.Shared.ContentPack
         internal void RenameProtected(ResPath oldPath, ResPath newPath)
         {
             var fullOldPath = GetFullPath(oldPath);
+            CheckLinkSegments(oldPath, fullOldPath);
             var fullNewPath = GetWritePath(newPath);
             HidePathErrors(oldPath.ToString(),
                 () =>
@@ -197,6 +205,7 @@ namespace Robust.Shared.ContentPack
 
             var fullPath = GetFullPath(path);
             CheckSafeName(path, fullPath);
+            CheckLinkSegments(path, fullPath);
 
             if (OperatingSystem.IsWindows())
             {
@@ -245,11 +254,52 @@ namespace Robust.Shared.ContentPack
             return PathHelpers.SafeGetResourcePath(RootDir, path);
         }
 
+        // A lexical path can pass the protected-name checks while the OS follows a link.
+        // The configured root is trusted. Inspect every existing entry *below* that root,
+        // including subprovider roots and the final filename. The content API cannot create
+        // links; this is not an atomic defense against a concurrent local filesystem writer.
+        private void CheckLinkSegments(ResPath path, string fullPath)
+        {
+            if (!_hideRootDir && _protectedPaths.IsEmpty)
+                return;
+
+            HidePathErrors(path.ToString(), () =>
+            {
+                var relative = Path.GetRelativePath(_originalRoot, fullPath);
+                if (relative == ".")
+                    return true;
+
+                var current = _originalRoot;
+                foreach (var segment in relative.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    current = Path.Join(current, segment);
+                    try
+                    {
+                        // GetAttributes inspects the entry itself, including dangling links
+                        // and Windows reparse points. Exists would miss dangling links.
+                        if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                            throw new ArgumentException($"Linked path is not allowed: {path}");
+                    }
+                    catch (FileNotFoundException)
+                    {
+                        break; // This and the remaining entries are being created.
+                    }
+                    catch (DirectoryNotFoundException)
+                    {
+                        break;
+                    }
+                }
+
+                return true;
+            });
+        }
+
         private string GetWritePath(ResPath path, bool allowProtectedRoot = false)
         {
             var fullPath = GetFullPath(path);
             CheckSafeName(path, fullPath);
             _protectedPaths.CheckNotProtected(path, fullPath, allowProtectedRoot);
+            CheckLinkSegments(path, fullPath);
             return fullPath;
         }
 

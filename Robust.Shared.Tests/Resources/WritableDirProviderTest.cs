@@ -199,6 +199,87 @@ namespace Robust.Shared.Tests.Resources
             Assert.That(provider.Exists(new ResPath("/other")), Is.False);
         }
 
+        // Use only benign targets inside the fixture. Even an ordinary in-tree link is
+        // rejected for mutation rather than trying to infer the intent of its target.
+        [TestCase(true)]
+        [TestCase(false)]
+        public void RestrictedMutationsRejectExistingDirectoryLinks(bool hideRoot)
+        {
+            var root = Directory.CreateDirectory(Path.Combine(_testDirPath, Guid.NewGuid().ToString()));
+            // Explicit protected paths also restrict providers whose root is visible.
+            var provider = new WritableDirProvider(root, hideRoot, new ResPath("/settings.toml"));
+            var target = root.CreateSubdirectory("plain");
+            File.WriteAllText(Path.Combine(target.FullName, "note.txt"), "sample");
+            provider.WriteAllText(new ResPath("/other.txt"), "other");
+            CreateTestLink(Path.Combine(root.FullName, "link"), target.FullName, directory: true);
+
+            var note = new ResPath("/link/note.txt");
+            var other = new ResPath("/other.txt");
+            Assert.Multiple(() =>
+            {
+                Assert.That(() => provider.Delete(note), Throws.InstanceOf<ArgumentException>());
+                Assert.That(() => provider.Rename(note, new ResPath("/moved.txt")), Throws.InstanceOf<ArgumentException>());
+                Assert.That(() => provider.Rename(other, new ResPath("/link/new.txt")), Throws.InstanceOf<ArgumentException>());
+                Assert.That(() => provider.CreateDir(new ResPath("/link/sub")), Throws.InstanceOf<ArgumentException>());
+                Assert.That(() => provider.OpenSubdirectory(new ResPath("/link")), Throws.InstanceOf<ArgumentException>());
+                Assert.That(File.ReadAllText(Path.Combine(target.FullName, "note.txt")), Is.EqualTo("sample"));
+            });
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void RestrictedWritesRejectFileLinksIncludingDanglingOnes(bool existingTarget)
+        {
+            var provider = MakeRestricted();
+            var target = Path.Combine(provider.RootDir, "ordinary.txt");
+            if (existingTarget)
+                File.WriteAllText(target, "sample");
+            CreateTestLink(Path.Combine(provider.RootDir, "link.txt"), target, directory: false);
+
+            Assert.That(() => provider.WriteAllText(new ResPath("/link.txt"), "changed"), Throws.InstanceOf<ArgumentException>());
+            Assert.That(File.Exists(target), Is.EqualTo(existingTarget));
+            if (existingTarget)
+                Assert.That(File.ReadAllText(target), Is.EqualTo("sample"));
+        }
+
+        [Test]
+        public void SubproviderRechecksItsOwnRoot()
+        {
+            var provider = MakeRestricted();
+            var subDir = Directory.CreateDirectory(Path.Combine(provider.RootDir, "sub"));
+            var sub = provider.OpenSubdirectory(new ResPath("/sub"));
+            subDir.Delete();
+            var plain = Directory.CreateDirectory(Path.Combine(provider.RootDir, "plain"));
+            CreateTestLink(subDir.FullName, plain.FullName, directory: true);
+            Assert.That(() => sub.CreateDir(new ResPath("/sample")), Throws.InstanceOf<ArgumentException>());
+        }
+
+        [Test]
+        public void UnrestrictedProviderStillSupportsLinkedDirectories()
+        {
+            var root = Directory.CreateDirectory(Path.Combine(_testDirPath, Guid.NewGuid().ToString()));
+            var provider = new WritableDirProvider(root, hideRootDir: false);
+            var plain = root.CreateSubdirectory("plain");
+            CreateTestLink(Path.Combine(root.FullName, "link"), plain.FullName, directory: true);
+            provider.OpenSubdirectory(new ResPath("/link")).WriteAllText(new ResPath("/sample.txt"), "okay");
+            Assert.That(File.ReadAllText(Path.Combine(plain.FullName, "sample.txt")), Is.EqualTo("okay"));
+        }
+
+        private static void CreateTestLink(string path, string target, bool directory)
+        {
+            try
+            {
+                if (directory)
+                    Directory.CreateSymbolicLink(path, target);
+                else
+                    File.CreateSymbolicLink(path, target);
+            }
+            catch (Exception e) when (OperatingSystem.IsWindows() && (e.HResult & 0xFFFF) == 1314)
+            {
+                Assert.Ignore("This Windows account lacks the privilege to create symbolic links.");
+            }
+        }
+
         [Test]
         public void TestExceptionsHideRealPath()
         {
