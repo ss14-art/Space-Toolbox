@@ -129,6 +129,9 @@ namespace Robust.Shared.ContentPack
             /// Whether this can be called on a readonly reference without modifying it.
             /// </summary>
             public required bool ReadOnlyThis;
+
+            // A readonly method on a content value type must also prove it doesn't mutate its receiver.
+            public bool CheckReadOnlyThis;
         }
 
         private sealed class ReadOnlyRefContext
@@ -157,7 +160,7 @@ namespace Robust.Shared.ContentPack
                         case MMemberRefField field when IsByRef(field.FieldType):
                             errors.Add(new SandboxError($"Access to ref field not allowed: {field}"));
                             break;
-                        case MMemberRefField field when IsExternalInitOnly(_resolver, field, out _):
+                        case MMemberRefField field when IsExternalInitOnly(_resolver, field):
                             _initOnly.Add(handle);
                             break;
                         // The whitelist ignores modifiers, so make sure content can't leave them out.
@@ -172,6 +175,15 @@ namespace Robust.Shared.ContentPack
             public bool IsInitOnly(EntityHandle field)
             {
                 return _initOnly.Contains(field);
+            }
+
+            public bool HasTypedReferenceLocal(MethodBodyBlock body)
+            {
+                if (body.LocalSignature.IsNil)
+                    return false;
+
+                var locals = _reader.GetStandaloneSignature(body.LocalSignature);
+                return locals.DecodeLocalSignature(new TypeProvider(), 0).Any(IsTypedReference);
             }
 
             public ReadOnlyRefMethod? GetMethod(EntityHandle handle)
@@ -289,6 +301,11 @@ namespace Robust.Shared.ContentPack
                 var type = reader.GetTypeDefinition(method.GetDeclaringType());
                 var name = reader.GetString(method.Name);
 
+                var annotatedReadOnly = name != ".ctor" && IsValueType(reader, type)
+                                        && (HasReadOnlyAttribute(reader, method.GetCustomAttributes())
+                                            || HasReadOnlyAttribute(reader, type.GetCustomAttributes()));
+                var rootNonVirtual = IsObjectType(reader, type) && (method.Attributes & MethodAttributes.Virtual) == 0;
+
                 return new ReadOnlyRefMethod
                 {
                     Name = $"{GetTypeFromDefinition(reader, method.GetDeclaringType())}.{name}",
@@ -298,13 +315,22 @@ namespace Robust.Shared.ContentPack
                     ReturnsVoid = IsVoid(signature.ReturnType),
                     ReturnsByRef = IsByRef(signature.ReturnType),
                     ReturnsReadOnly = IsReadOnlyByRef(signature.ReturnType),
-                    // Content can do what it wants with its own structs.
-                    ReadOnlyThis = reader == _reader
-                                   || name != ".ctor"
-                                   && (IsObjectType(reader, type)
-                                       || HasReadOnlyAttribute(reader, method.GetCustomAttributes())
-                                       || HasReadOnlyAttribute(reader, type.GetCustomAttributes()))
+                    // Virtual Object/ValueType/Enum methods may dispatch to a mutating struct override.
+                    // A content-defined method is safe only when readonly, and its body is checked below.
+                    ReadOnlyThis = name != ".ctor" && (rootNonVirtual || annotatedReadOnly),
+                    CheckReadOnlyThis = annotatedReadOnly
                 };
+            }
+
+            private static bool IsValueType(MetadataReader reader, TypeDefinition type)
+            {
+                if (type.BaseType.Kind != HandleKind.TypeReference)
+                    return false;
+
+                var baseType = reader.GetTypeReference((TypeReferenceHandle) type.BaseType);
+                return reader.StringComparer.Equals(baseType.Namespace, "System")
+                       && (reader.StringComparer.Equals(baseType.Name, "ValueType")
+                           || reader.StringComparer.Equals(baseType.Name, "Enum"));
             }
 
             private static bool IsObjectType(MetadataReader reader, TypeDefinition type)
@@ -381,6 +407,9 @@ namespace Robust.Shared.ContentPack
                     _depth = 0;
 
                     var firstArg = _method.HasThis ? 1 : 0;
+                    if (_method.HasThis && _method.CheckReadOnlyThis)
+                        SetVar(0, true);
+
                     for (var i = 0; i < _method.ReadOnlyParameters.Length; i++)
                     {
                         SetVar(firstArg + i, _method.ReadOnlyParameters[i]);
@@ -413,7 +442,13 @@ namespace Robust.Shared.ContentPack
             /// </summary>
             private bool CheckInstructions()
             {
-                var hasReadOnly = _method.ReadOnlyParameters.Contains(true);
+                if (_context.HasTypedReferenceLocal(_body))
+                {
+                    _error = "TypedReference locals are not allowed";
+                    return false;
+                }
+
+                var hasReadOnly = _method.ReadOnlyParameters.Contains(true) || (_method.HasThis && _method.CheckReadOnlyThis);
 
                 for (var i = 0; i < _instructions.Count; i++)
                 {
@@ -422,6 +457,9 @@ namespace Robust.Shared.ContentPack
                     {
                         case ILOpCode.Calli:
                         case ILOpCode.Jmp:
+                        case ILOpCode.Mkrefany:
+                        case ILOpCode.Refanyval:
+                        case ILOpCode.Refanytype:
                             _error = $"Instruction not allowed: {instruction.OpCode}";
                             return false;
 

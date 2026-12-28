@@ -62,7 +62,6 @@ namespace Robust.Client.Graphics.Clyde
             // This should make the renderer more robust
             // in case an exception got thrown during rendering of the previous frame.
             ClearRenderState();
-            ResetDebugGroups();
 
             _debugStats.Reset();
 

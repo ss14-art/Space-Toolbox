@@ -14,7 +14,7 @@ namespace Robust.Shared.ContentPack
         /// Find writes to readonly fields of other assemblies. We have to ignore ILVerify's InitOnly error for this.
         /// </summary>
         /// <remarks>
-        /// Taking the address of a readonly struct field is still allowed, the C# compiler does that for method calls.
+        /// Taking an address of a readonly field is allowed; CheckReadOnlyRefs tracks writes through the address.
         /// </remarks>
         private static void CheckInitOnlyWrites(
             PEReader peReader,
@@ -24,11 +24,11 @@ namespace Robust.Shared.ContentPack
             ConcurrentBag<SandboxError> errors)
         {
             var typeResolver = new TypeDefResolver(resolver);
-            var initOnly = new Dictionary<EntityHandle, bool>();
+            var initOnly = new HashSet<EntityHandle>();
             foreach (var (handle, member) in members)
             {
-                if (member is MMemberRefField field && IsExternalInitOnly(typeResolver, field, out var isReferenceType))
-                    initOnly.Add(handle, isReferenceType);
+                if (member is MMemberRefField field && IsExternalInitOnly(typeResolver, field))
+                    initOnly.Add(handle);
             }
 
             if (initOnly.Count == 0)
@@ -43,12 +43,11 @@ namespace Robust.Shared.ContentPack
                 var ilReader = new ILReader(peReader.GetMethodBody(method.RelativeVirtualAddress).GetILBytes()!);
                 while (ilReader.MoveNext(out var instruction))
                 {
-                    var isStore = instruction.OpCode is ILOpCode.Stfld or ILOpCode.Stsfld;
-                    if (!isStore && instruction.OpCode is not (ILOpCode.Ldflda or ILOpCode.Ldsflda))
+                    if (instruction.OpCode is not (ILOpCode.Stfld or ILOpCode.Stsfld))
                         continue;
 
                     var token = MetadataTokens.EntityHandle((int) instruction.Argument);
-                    if (initOnly.TryGetValue(token, out var isReferenceType) && (isStore || isReferenceType))
+                    if (initOnly.Contains(token))
                     {
                         errors.Add(new SandboxError(
                             $"Writing to external readonly fields is not allowed: {DisplayHandle(reader, token)} in {FormatMethodName(reader, method)}"));
@@ -57,13 +56,8 @@ namespace Robust.Shared.ContentPack
             }
         }
 
-        private static bool IsExternalInitOnly(
-            TypeDefResolver resolver,
-            MMemberRefField field,
-            out bool isReferenceType)
+        private static bool IsExternalInitOnly(TypeDefResolver resolver, MMemberRefField field)
         {
-            isReferenceType = false;
-
             var parent = field.ParentType is MTypeGeneric generic ? generic.GenericType : field.ParentType;
             if (parent is not MTypeReferenced referenced || !resolver.TryResolve(referenced, out var reader, out var typeDef))
                 return false;
@@ -71,36 +65,15 @@ namespace Robust.Shared.ContentPack
             foreach (var handle in reader.GetTypeDefinition(typeDef).GetFields())
             {
                 var fieldDef = reader.GetFieldDefinition(handle);
-                if (!reader.StringComparer.Equals(fieldDef.Name, field.Name))
-                    continue;
-
-                isReferenceType = IsReferenceTypeField(reader, fieldDef);
-                return (fieldDef.Attributes & FieldAttributes.InitOnly) != 0;
+                // Same-name fields with different signatures are legal in metadata. Check all
+                // matching signatures, conservatively treating ambiguous matches as readonly.
+                if ((fieldDef.Attributes & FieldAttributes.InitOnly) != 0
+                    && reader.StringComparer.Equals(fieldDef.Name, field.Name)
+                    && FieldSignatureMatches(reader, fieldDef, field, substituteGenericArguments: true))
+                    return true;
             }
 
             return false;
-        }
-
-        private static bool IsReferenceTypeField(MetadataReader reader, FieldDefinition field)
-        {
-            var blob = reader.GetBlobReader(field.Signature);
-            blob.ReadSignatureHeader();
-
-            var code = blob.ReadCompressedInteger();
-            while (code is (int) SignatureTypeCode.RequiredModifier or (int) SignatureTypeCode.OptionalModifier)
-            {
-                blob.ReadTypeHandle();
-                code = blob.ReadCompressedInteger();
-            }
-
-            if (code == (int) SignatureTypeCode.GenericTypeInstance)
-                code = blob.ReadCompressedInteger();
-
-            return code is (int) SignatureTypeKind.Class
-                or (int) SignatureTypeCode.String
-                or (int) SignatureTypeCode.Object
-                or (int) SignatureTypeCode.Array
-                or (int) SignatureTypeCode.SZArray;
         }
     }
 }

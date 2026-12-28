@@ -1297,6 +1297,9 @@ namespace Robust.Client.Graphics.Clyde
             BatchVertexIndex = 0;
             BatchIndexIndex = 0;
             ClearQueuedRenderCommands();
+            // Discarding queued commands also discards pending group pops. Close any already-emitted
+            // groups before establishing the new render state (including RenderNow after an exception).
+            ResetDebugGroups();
             _currentViewport = null;
             _lightingReady = false;
             DrawSetModelTransform(Matrix3x2.Identity);
@@ -1422,7 +1425,7 @@ namespace Robust.Client.Graphics.Clyde
             public int NameIndex;
         }
 
-        private enum RenderCommandType : byte
+        internal enum RenderCommandType : byte
         {
             DrawBatch,
 

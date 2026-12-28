@@ -96,6 +96,44 @@ internal sealed class ResourceManagerTest2
         }));
     }
 
+    [Test]
+    public void TestVirtualUserDataKeepsProtectedPaths()
+    {
+        var (deps, res) = CreateRes();
+        // Initialize normally so the test exercises the real manager's virtual provider.
+        var def = CVars.ResStreamSeekMode;
+        deps.Resolve<IConfigurationManager>().RegisterCVar(def.Name, def.DefaultValue, def.Flags);
+        res.Initialize(null, hideUserDataDir: true,
+            new ResPath("/client_config.toml"), new ResPath("/soundfonts/"));
+        var provider = res.UserData;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(() => provider.WriteAllText(new ResPath("/client_config.toml"), "bad"), Throws.InstanceOf<ArgumentException>());
+            Assert.That(() => provider.CreateDir(new ResPath("/client_config.toml")), Throws.InstanceOf<ArgumentException>());
+            Assert.That(() => provider.CreateDir(new ResPath("/soundfonts")), Throws.Nothing);
+            Assert.That(() => provider.CreateDir(new ResPath("/soundfonts/sub")), Throws.InstanceOf<ArgumentException>());
+            Assert.That(() => provider.Delete(new ResPath("/soundfonts")), Throws.InstanceOf<ArgumentException>());
+            Assert.That(() => provider.Delete(ResPath.Root), Throws.InstanceOf<ArgumentException>());
+            Assert.That(() => provider.WriteAllText(new ResPath("/SOUNDFONTS/blocked.txt"), "bad"), Throws.InstanceOf<ArgumentException>());
+
+            var subprovider = provider.OpenSubdirectory(new ResPath("/soundfonts"));
+            Assert.That(() => subprovider.WriteAllText(new ResPath("/blocked.txt"), "bad"), Throws.InstanceOf<ArgumentException>());
+            Assert.That(() => subprovider.Delete(ResPath.Root), Throws.InstanceOf<ArgumentException>());
+
+            provider.WriteAllText(new ResPath("/allowed.txt"), "okay");
+            Assert.That(() => provider.Rename(new ResPath("/allowed.txt"), new ResPath("/client_config.toml")), Throws.InstanceOf<ArgumentException>());
+            Assert.That(() => provider.Rename(new ResPath("/soundfonts"), new ResPath("/old")), Throws.InstanceOf<ArgumentException>());
+            Assert.That(provider.ReadAllText(new ResPath("/allowed.txt")), Is.EqualTo("okay"));
+
+            // FileAccess.Read must not expose a writable stream.
+            using var stream = provider.Open(new ResPath("/allowed.txt"), FileMode.Open, FileAccess.Read, FileShare.Read);
+            Assert.That(stream.CanWrite, Is.False);
+            Assert.That(() => stream.WriteByte(42), Throws.InstanceOf<NotSupportedException>());
+            Assert.That(provider.ReadAllText(new ResPath("/allowed.txt")), Is.EqualTo("okay"));
+        });
+    }
+
     private static (IDependencyCollection, IResourceManagerInternal) CreateRes()
     {
         var deps = new DependencyCollection();

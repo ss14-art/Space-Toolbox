@@ -92,6 +92,68 @@ internal sealed class AssemblyTypeCheckerEscapesTest
     }
 
     [Test]
+    public void FunctionPointerFieldRejectedWithoutThrowing()
+    {
+        var asm = new TestAssembly();
+        asm.AddField(asm.AddType("Content.Test", "Holder"), "Pointer",
+            b => b.Builder.WriteBytes(new byte[] { 0x1b, 0x00, 0x00, 0x01 }));
+
+        AssertBlocked(asm, "Function pointer signatures are not allowed");
+    }
+
+    [Test]
+    public void FunctionPointerMethodRejectedWithoutThrowing()
+    {
+        var asm = new TestAssembly();
+        asm.AddType("Content.Test", "Holder");
+        var signature = new BlobBuilder();
+        signature.WriteBytes(new byte[] { 0x00, 0x00, 0x1b, 0x00, 0x00, 0x01 });
+        asm.AddMethod("Pointer", signature, code =>
+        {
+            code.LoadConstantI4(0);
+            code.OpCode(ILOpCode.Ret);
+        });
+
+        AssertBlocked(asm, "Function pointer signatures are not allowed");
+    }
+
+    [Test]
+    public void TypedReferenceLocalRejected()
+    {
+        var asm = new TestAssembly();
+        asm.AddType("Content.Test", "Holder");
+        var signature = new BlobBuilder();
+        new BlobEncoder(signature).MethodSignature().Parameters(0, r => r.Void(), _ => { });
+        var locals = new BlobBuilder();
+        locals.WriteBytes(new byte[] { 0x07, 0x01, 0x16 });
+
+        asm.AddMethod("Local", signature, code => code.OpCode(ILOpCode.Ret),
+            asm.Metadata.AddStandaloneSignature(asm.Metadata.GetOrAddBlob(locals)));
+
+        AssertBlocked(asm, "TypedReference locals are not allowed");
+    }
+
+    [TestCase(ILOpCode.Mkrefany)]
+    [TestCase(ILOpCode.Refanyval)]
+    [TestCase(ILOpCode.Refanytype)]
+    public void TypedReferenceInstructionRejected(ILOpCode opCode)
+    {
+        var asm = new TestAssembly();
+        asm.AddType("Content.Test", "Holder");
+        var signature = new BlobBuilder();
+        new BlobEncoder(signature).MethodSignature().Parameters(0, r => r.Void(), _ => { });
+        asm.AddMethod("TypedRef", signature, code =>
+        {
+            code.OpCode(opCode);
+            if (opCode != ILOpCode.Refanytype)
+                code.Token(asm.AddTypeRef(asm.Runtime, "System", "Int32"));
+            code.OpCode(ILOpCode.Ret);
+        });
+
+        AssertBlocked(asm, $"Instruction not allowed: {opCode}");
+    }
+
+    [Test]
     public void GenericBaseTypeChecked()
     {
         var asm = new TestAssembly();
@@ -134,6 +196,134 @@ internal sealed class AssemblyTypeCheckerEscapesTest
             AssertAllowed(asm);
         else
             AssertBlocked(asm, "Writing to external readonly fields is not allowed");
+    }
+
+    [Test]
+    public void ExternalReadonlyReferenceFieldAddressAllowed()
+    {
+        var asm = new TestAssembly();
+        var type = asm.AddTypeRef(asm.Runtime, "System", "String");
+        var signature = new BlobBuilder();
+        new BlobEncoder(signature).FieldSignature().String();
+        asm.AddFieldAccess(type, "Empty", signature, ILOpCode.Ldsflda);
+
+        AssertAllowed(asm);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ExternalReadonlyReferenceFieldPassedByReference(bool readOnly)
+    {
+        var asm = new TestAssembly();
+        asm.AddType("Content.Test", "Caller");
+        var type = asm.AddTypeRef(asm.Runtime, "System", "String");
+        var signature = new BlobBuilder();
+        new BlobEncoder(signature).FieldSignature().String();
+        var field = asm.Metadata.AddMemberReference(type, asm.Metadata.GetOrAddString("Empty"),
+            asm.Metadata.GetOrAddBlob(signature));
+
+        var inAttr = asm.AddTypeRef(asm.Runtime, "System.Runtime.InteropServices", "InAttribute");
+        var targetSig = new BlobBuilder();
+        new BlobEncoder(targetSig).MethodSignature().Parameters(1, r => r.Void(), p =>
+        {
+            var parameter = p.AddParameter();
+            if (readOnly)
+                parameter.CustomModifiers().AddModifier(inAttr, false);
+            parameter.Type(isByRef: true).String();
+        });
+        var target = asm.AddMethod("Read", targetSig, code =>
+        {
+            code.LoadArgument(0);
+            code.OpCode(ILOpCode.Ldind_ref);
+            code.OpCode(ILOpCode.Pop);
+            code.OpCode(ILOpCode.Ret);
+        });
+
+        var callerSig = new BlobBuilder();
+        new BlobEncoder(callerSig).MethodSignature().Parameters(0, r => r.Void(), _ => { });
+        asm.AddMethod("Caller", callerSig, code =>
+        {
+            code.OpCode(ILOpCode.Ldsflda);
+            code.Token(field);
+            code.Call(target);
+            code.OpCode(ILOpCode.Ret);
+        });
+
+        if (readOnly)
+            AssertAllowed(asm);
+        else
+            AssertBlocked(asm, "Passing a readonly reference as writable");
+    }
+
+    [Test]
+    public void ExternalReadonlyFieldMatchedBySignature()
+    {
+        // The resolver supplies a metadata-only dependency with two equally named fields.
+        // The mutable int field must not hide the readonly string field.
+        var external = new TestAssembly("Robust.Shared");
+        var type = external.AddType("Robust.Shared.GameObjects", nameof(EntityUid));
+        external.AddField(type, "Invalid", b => b.Int32(), FieldAttributes.Public | FieldAttributes.Static);
+        external.AddField(type, "Invalid", b => b.String(),
+            FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.InitOnly);
+        using var module = (MemoryStream) external.Build();
+
+        var asm = new TestAssembly();
+        var entityUid = asm.AddTypeRef(asm.RobustShared, "Robust.Shared.GameObjects", nameof(EntityUid));
+        var sig = new BlobBuilder();
+        new BlobEncoder(sig).FieldSignature().String();
+        asm.AddFieldAccess(entityUid, "Invalid", sig, ILOpCode.Stsfld);
+
+        var (result, errors) = Check(asm, new Dictionary<string, byte[]> { ["Robust.Shared"] = module.ToArray() });
+        Assert.That(result, Is.False);
+        Assert.That(errors, Has.Some.Contains("Writing to external readonly fields is not allowed"));
+    }
+
+    [Test]
+    public void VirtualObjectMethodOnReadonlyReceiverRejected()
+    {
+        var asm = new TestAssembly();
+        asm.AddType("Content.Test", "Caller");
+        var entityUid = asm.AddTypeRef(asm.RobustShared, "Robust.Shared.GameObjects", nameof(EntityUid));
+        var fieldSig = new BlobBuilder();
+        new BlobEncoder(fieldSig).FieldSignature().Type(entityUid, true);
+        var field = asm.Metadata.AddMemberReference(entityUid, asm.Metadata.GetOrAddString(nameof(EntityUid.Invalid)),
+            asm.Metadata.GetOrAddBlob(fieldSig));
+        var objectType = asm.AddTypeRef(asm.Runtime, "System", "Object");
+        var toStringSig = new BlobBuilder();
+        new BlobEncoder(toStringSig).MethodSignature(isInstanceMethod: true).Parameters(0,
+            r => r.Type().String(), _ => { });
+        var toString = asm.Metadata.AddMemberReference(objectType, asm.Metadata.GetOrAddString("ToString"),
+            asm.Metadata.GetOrAddBlob(toStringSig));
+        var sig = new BlobBuilder();
+        new BlobEncoder(sig).MethodSignature().Parameters(0, r => r.Void(), _ => { });
+        asm.AddMethod("CallVirtual", sig, code =>
+        {
+            code.OpCode(ILOpCode.Ldsflda);
+            code.Token(field);
+            code.OpCode(ILOpCode.Constrained);
+            code.Token(entityUid);
+            code.OpCode(ILOpCode.Callvirt);
+            code.Token(toString);
+            code.OpCode(ILOpCode.Pop);
+            code.OpCode(ILOpCode.Ret);
+        });
+
+        AssertBlocked(asm, "on a readonly reference is not allowed");
+    }
+
+    [TestCase(false, false)]
+    [TestCase(true, true)]
+    [TestCase(true, false)]
+    public void OwnReadonlyReceiverChecked(bool annotated, bool writes)
+    {
+        var asm = new TestAssembly();
+        asm.AddOwnReadonlyReceiverCall(annotated, writes);
+        if (!annotated)
+            AssertBlocked(asm, "on a readonly reference is not allowed");
+        else if (writes)
+            AssertBlocked(asm, "Writing to a readonly reference is not allowed");
+        else
+            AssertAllowed(asm);
     }
 
     [Test]
@@ -210,7 +400,7 @@ internal sealed class AssemblyTypeCheckerEscapesTest
         Assert.That(errors, Has.Some.Contains(message));
     }
 
-    private static (bool result, List<string> errors) Check(TestAssembly asm)
+    private static (bool result, List<string> errors) Check(TestAssembly asm, IReadOnlyDictionary<string, byte[]>? modules = null)
     {
         var errors = new List<string>();
         var sawmill = new Mock<ISawmill>();
@@ -218,7 +408,8 @@ internal sealed class AssemblyTypeCheckerEscapesTest
 
         var checker = new AssemblyTypeChecker(sawmill.Object) { VerifyIL = false, DisableTypeCheck = false };
         using var stream = asm.Build();
-        return (checker.CheckAssembly(stream), errors);
+        using var resolver = checker.CreateResolver(modules);
+        return (checker.CheckAssembly(stream, resolver), errors);
     }
 
     private sealed class TestAssembly
@@ -229,18 +420,18 @@ internal sealed class AssemblyTypeCheckerEscapesTest
 
         private readonly BlobBuilder _il = new();
         private readonly TypeReferenceHandle _object;
-        private readonly List<(string Ns, string Name, EntityHandle Base, List<(string, BlobBuilder)> Fields)> _types = new();
+        private readonly List<(string Ns, string Name, EntityHandle Base, List<(string, BlobBuilder, FieldAttributes)> Fields)> _types = new();
         private readonly List<(TypeDefinitionHandle Nested, TypeDefinitionHandle Enclosing)> _nested = new();
 
-        public TestAssembly()
+        public TestAssembly(string assemblyName = "Content.Test")
         {
             Metadata.AddModule(0,
-                Metadata.GetOrAddString("Content.Test.dll"),
+                Metadata.GetOrAddString($"{assemblyName}.dll"),
                 Metadata.GetOrAddGuid(Guid.NewGuid()),
                 default,
                 default);
 
-            Metadata.AddAssembly(Metadata.GetOrAddString("Content.Test"),
+            Metadata.AddAssembly(Metadata.GetOrAddString(assemblyName),
                 new Version(1, 0, 0, 0),
                 default,
                 default,
@@ -279,11 +470,73 @@ internal sealed class AssemblyTypeCheckerEscapesTest
             _nested.Add((nested, enclosing));
         }
 
-        public void AddField(TypeDefinitionHandle type, string name, Action<SignatureTypeEncoder> encode)
+        public void AddField(TypeDefinitionHandle type, string name, Action<SignatureTypeEncoder> encode,
+            FieldAttributes attributes = FieldAttributes.Public)
         {
             var signature = new BlobBuilder();
             encode(new BlobEncoder(signature).FieldSignature());
-            _types[MetadataTokens.GetRowNumber(type) - 2].Fields.Add((name, signature));
+            _types[MetadataTokens.GetRowNumber(type) - 2].Fields.Add((name, signature, attributes));
+        }
+
+        public MethodDefinitionHandle AddMethod(string name, BlobBuilder signature, Action<InstructionEncoder> body,
+            StandaloneSignatureHandle locals = default, bool instance = false)
+        {
+            var code = new InstructionEncoder(new BlobBuilder());
+            body(code);
+            // A previous tiny method body may leave the stream unaligned. A new encoder
+            // requires four-byte alignment even when this method itself uses a tiny header.
+            _il.Align(4);
+            return Metadata.AddMethodDefinition(instance ? MethodAttributes.Public : MethodAttributes.Public | MethodAttributes.Static,
+                MethodImplAttributes.IL,
+                Metadata.GetOrAddString(name),
+                Metadata.GetOrAddBlob(signature),
+                new MethodBodyStreamEncoder(_il).AddMethodBody(code, localVariablesSignature: locals),
+                default);
+        }
+
+        public void AddOwnReadonlyReceiverCall(bool annotated, bool writes)
+        {
+            var valueType = AddTypeRef(Runtime, "System", "ValueType");
+            var holder = AddType("Content.Test", "Holder", valueType);
+            var targetSignature = new BlobBuilder();
+            new BlobEncoder(targetSignature).MethodSignature(isInstanceMethod: true).Parameters(0,
+                r => r.Void(), _ => { });
+            var target = AddMethod("Target", targetSignature, code =>
+            {
+                if (writes)
+                {
+                    code.LoadArgument(0);
+                    code.OpCode(ILOpCode.Initobj);
+                    code.Token(holder);
+                }
+                code.OpCode(ILOpCode.Ret);
+            }, instance: true);
+
+            if (annotated)
+            {
+                var attribute = AddTypeRef(Runtime, "System.Runtime.CompilerServices", "IsReadOnlyAttribute");
+                var constructorSig = new BlobBuilder();
+                new BlobEncoder(constructorSig).MethodSignature(isInstanceMethod: true).Parameters(0, r => r.Void(), _ => { });
+                var constructor = Metadata.AddMemberReference(attribute, Metadata.GetOrAddString(".ctor"),
+                    Metadata.GetOrAddBlob(constructorSig));
+                Metadata.AddCustomAttribute(target, constructor, Metadata.GetOrAddBlob(new byte[] { 1, 0, 0, 0 }));
+            }
+
+            var inAttr = AddTypeRef(Runtime, "System.Runtime.InteropServices", "InAttribute");
+            var callerSig = new BlobBuilder();
+            new BlobEncoder(callerSig).MethodSignature().Parameters(1, r => r.Void(), p =>
+            {
+                var param = p.AddParameter();
+                param.CustomModifiers().AddModifier(inAttr, false);
+                param.Type(isByRef: true).Type(holder, true);
+            });
+
+            AddMethod("Caller", callerSig, code =>
+            {
+                code.LoadArgument(0);
+                code.Call(target);
+                code.OpCode(ILOpCode.Ret);
+            });
         }
 
         /// <summary>
@@ -397,9 +650,9 @@ internal sealed class AssemblyTypeCheckerEscapesTest
                 var nested = _nested.Any(n => MetadataTokens.GetRowNumber(n.Nested) == i + 2);
                 var fieldStart = MetadataTokens.FieldDefinitionHandle(Metadata.GetRowCount(TableIndex.Field) + 1);
 
-                foreach (var (fieldName, signature) in fields)
+                foreach (var (fieldName, signature, attributes) in fields)
                 {
-                    Metadata.AddFieldDefinition(FieldAttributes.Public,
+                    Metadata.AddFieldDefinition(attributes,
                         Metadata.GetOrAddString(fieldName),
                         Metadata.GetOrAddBlob(signature));
                 }

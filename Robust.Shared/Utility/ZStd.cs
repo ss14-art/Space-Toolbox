@@ -392,11 +392,13 @@ public sealed class ZStdCompressStream : Stream
 
     public override void Flush()
     {
+        ThrowIfDisposed();
         FlushInternal(ZSTD_EndDirective.ZSTD_e_flush);
     }
 
     public void FlushEnd()
     {
+        ThrowIfDisposed();
         _hasSession = false;
         FlushInternal(ZSTD_EndDirective.ZSTD_e_end);
     }
@@ -504,14 +506,25 @@ public sealed class ZStdCompressStream : Stream
 
         if (disposing)
         {
-            if (_hasSession)
-                FlushEnd();
-
-            if (_ownStream)
-                _baseStream.Dispose();
-
-            ArrayPool<byte>.Shared.Return(_buffer);
-            Context.Dispose();
+            try
+            {
+                // Call the internal implementation because disposal has already marked the stream disposed.
+                if (_hasSession)
+                    FlushInternal(ZSTD_EndDirective.ZSTD_e_end);
+            }
+            finally
+            {
+                try
+                {
+                    if (_ownStream)
+                        _baseStream.Dispose();
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(_buffer);
+                    Context.Dispose();
+                }
+            }
         }
     }
 

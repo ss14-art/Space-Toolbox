@@ -50,11 +50,42 @@ internal sealed class ZStdTest
     [Test]
     public void TestContextDisposed()
     {
-        var stream = new ZStdCompressStream(new MemoryStream());
+        using var stream = new ZStdCompressStream(new MemoryStream());
         stream.Context.Dispose();
 
         Assert.That(() => stream.Write(new byte[1024]), Throws.InstanceOf<ObjectDisposedException>());
         Assert.That(() => stream.Flush(), Throws.InstanceOf<ObjectDisposedException>());
+        // A failed Write marked a session active, so Dispose tries to finish it. Cleanup still runs.
+        Assert.That(() => stream.Dispose(), Throws.InstanceOf<ObjectDisposedException>());
+        Assert.That(() => stream.Dispose(), Throws.Nothing);
+    }
+
+    [Test]
+    public void TestDisposeWithFailedFlush()
+    {
+        var destination = new ThrowOnWriteStream();
+        using var stream = new ZStdCompressStream(destination);
+        stream.Write(new byte[16]);
+
+        Assert.That(() => stream.Dispose(), Throws.InstanceOf<IOException>());
+        Assert.That(destination.Disposed, Is.True);
+        Assert.That(() => stream.Context.Compress2(new byte[64], new byte[1]),
+            Throws.InstanceOf<ObjectDisposedException>());
+        Assert.That(() => stream.Flush(), Throws.InstanceOf<ObjectDisposedException>());
+        Assert.That(() => stream.Dispose(), Throws.Nothing);
+    }
+
+    private sealed class ThrowOnWriteStream : MemoryStream
+    {
+        public bool Disposed { get; private set; }
+
+        public override void Write(ReadOnlySpan<byte> buffer) => throw new IOException("Destination failed");
+
+        protected override void Dispose(bool disposing)
+        {
+            Disposed = true;
+            base.Dispose(disposing);
+        }
     }
 
     private static byte[] Compress(byte[] data)

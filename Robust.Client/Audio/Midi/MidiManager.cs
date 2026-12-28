@@ -166,24 +166,26 @@ internal sealed partial class MidiManager : IMidiManager
         _fluidsynthSawmill = _logger.GetSawmill("midi.fluidsynth");
         _loggerDelegate = LoggerDelegate;
 
-        if (!_resourceManager.UserData.Exists(CustomSoundfontDirectory))
-        {
-            _resourceManager.UserData.CreateDir(CustomSoundfontDirectory);
-        }
-        // not a directory, preserve the old file and create an actual directory
-        else if (!_resourceManager.UserData.IsDir(CustomSoundfontDirectory))
-        {
-            var oldFile = CustomSoundfontDirectory.WithName(CustomSoundfontDirectory.Filename + ".old");
-            if (_resourceManager.UserData is WritableDirProvider provider)
-                provider.RenameProtected(CustomSoundfontDirectory, oldFile);
-            else
-                _resourceManager.UserData.Rename(CustomSoundfontDirectory, oldFile);
-
-            _resourceManager.UserData.CreateDir(CustomSoundfontDirectory);
-        }
-
         try
         {
+            if (!_resourceManager.UserData.Exists(CustomSoundfontDirectory))
+            {
+                _resourceManager.UserData.CreateDir(CustomSoundfontDirectory);
+            }
+            // not a directory, preserve the old file and create an actual directory
+            else if (!_resourceManager.UserData.IsDir(CustomSoundfontDirectory))
+            {
+                var oldFile = CustomSoundfontDirectory.WithName(CustomSoundfontDirectory.Filename + ".old");
+                if (_resourceManager.UserData is WritableDirProvider provider)
+                    provider.RenameProtected(CustomSoundfontDirectory, oldFile);
+                else if (_resourceManager.UserData is VirtualWritableDirProvider virtualProvider)
+                    virtualProvider.RenameProtected(CustomSoundfontDirectory, oldFile);
+                else
+                    _resourceManager.UserData.Rename(CustomSoundfontDirectory, oldFile);
+
+                _resourceManager.UserData.CreateDir(CustomSoundfontDirectory);
+            }
+
             NFluidsynth.Logger
                 .SetLoggerMethod(_loggerDelegate); // Will cause a safe DllNotFoundException if not available.
 

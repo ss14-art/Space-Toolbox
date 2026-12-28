@@ -18,7 +18,7 @@ public interface IReplayLoadManager
     /// <summary>
     /// Load metadata information from a replay's yaml file.
     /// </summary>
-    /// <param name="fileReader">A reader containing the replay files. Disposed when loading is done.</param>
+    /// <param name="fileReader">A reader containing the replay files. The caller retains ownership.</param>
     public MappingDataNode? LoadYamlMetadata(IReplayFileReader fileReader);
 
     /// <summary>
@@ -29,7 +29,7 @@ public interface IReplayLoadManager
     /// This task is intended to be used with a <see cref="Job{T}"/> so that the loading can happen over several frame
     /// updates.
     /// </remarks>
-    /// <param name="fileReader">A reader containing the replay files. Disposed when loading is done.</param>
+    /// <param name="fileReader">A reader containing the replay files. Ownership is transferred to the replay data on success; disposed on loading failure.</param>
     /// <param name="callback">A callback delegate that invoked to provide information about the current loading
     /// progress. This callback can be used to invoke <see cref="Job{T}.SuspendIfOutOfTime"/>. </param>
     Task<ReplayData> LoadReplayAsync(IReplayFileReader fileReader, LoadReplayCallback callback);
@@ -54,16 +54,22 @@ public interface IReplayLoadManager
     /// This task is intended to be used with a <see cref="Job{T}"/> so that the loading can happen over several frame
     /// updates.
     /// </remarks>
-    /// <param name="fileReader">A reader containing the replay files. Disposed when loading is done.</param>
+    /// <param name="fileReader">A reader containing the replay files. Ownership is transferred to playback on success; disposed on loading failure.</param>
     /// <param name="callback">A callback delegate that invoked to provide information about the current loading
     /// progress. This callback can be used to invoke <see cref="Job{T}.SuspendIfOutOfTime"/>. </param>
     Task LoadAndStartReplayAsync(IReplayFileReader fileReader, LoadReplayCallback? callback = null);
 
     /// <summary>
-    /// This is a variant of <see cref="LoadAndStartReplayAsync"/> that will first invoke <see cref="LoadOverride"/>
-    /// before defaulting to simply simply running <see cref="LoadAndStartReplayAsync"/> synchronously.
+    /// Legacy fire-and-forget version of <see cref="LoadAndStartReplayWithOverrideAsync"/>. Failures are logged.
     /// </summary>
     void LoadAndStartReplay(IReplayFileReader fileReader);
+
+    /// <summary>
+    /// Invoke <see cref="LoadOverride"/> if registered; otherwise await normal replay loading and startup.
+    /// The caller can observe synchronous override failures and default loading failures through this task.
+    /// A successful override owns the reader and reports any later job failures itself.
+    /// </summary>
+    Task LoadAndStartReplayWithOverrideAsync(IReplayFileReader fileReader);
 
     /// <summary>
     /// Event that can be used to override the default replay loading behaviour.

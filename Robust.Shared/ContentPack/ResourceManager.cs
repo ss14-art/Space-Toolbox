@@ -51,7 +51,7 @@ namespace Robust.Shared.ContentPack
             }
             else
             {
-                UserData = new VirtualWritableDirProvider();
+                UserData = new VirtualWritableDirProvider(protectedPaths);
             }
 
             _config.OnValueChanged(CVars.ResStreamSeekMode, i => _streamSeekMode = (StreamSeekMode)i, true);

@@ -146,6 +146,24 @@ internal partial class Clyde
     }
 
     /// <summary>
+    /// Whether a rendered sprite or any of its visible, drawn layers is scaled.
+    /// Shader-parameter-only and hidden layers do not affect pixel snapping.
+    /// </summary>
+    internal static bool NeedsPixelSnap(SpriteComponent sprite)
+    {
+        if (sprite.Scale != Vector2.One)
+            return true;
+
+        foreach (var layer in sprite.Layers)
+        {
+            if (layer.Drawn && layer.Scale != Vector2.One)
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     ///     This function computes a sprites world position, rotation, and screen-space bounding box. The position &
     ///     rotation are required in general, but the bounding box is only really needed for y-sorting & if the
     ///     sprite has a post processing shader.
@@ -178,8 +196,7 @@ internal partial class Clyde
             // Vertex shader rounds each quad corner to the nearest screen pixel, scaled sprites usually are not a whole number of pixels wide,
             // so its edges round at different times and the sprite will "shimmer" by 1px as it moves.
             // We snap the sprite center to a screen pixel so the edges round consistently across frames.
-            
-            if (data.Sprite.Scale != Vector2.One)
+            if (NeedsPixelSnap(data.Sprite))
             {
                 pos += GetPixelSnapOffset(
                     pos,

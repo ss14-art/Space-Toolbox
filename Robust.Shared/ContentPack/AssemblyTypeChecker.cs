@@ -108,6 +108,28 @@ namespace Robust.Shared.ContentPack
         /// <returns></returns>
         public bool CheckAssembly(Stream assembly, Resolver resolver)
         {
+            try
+            {
+                return CheckAssemblyCore(assembly, resolver);
+            }
+            catch (Exception e) when (IsUnsupportedMetadata(e))
+            {
+                // Unsupported signatures can be encountered during several scans (some parallel).
+                // Fail closed rather than letting an exception escape the module loader.
+                _sawmill.Error($"Sandbox violation: Unsupported metadata: {e.Message}");
+                return false;
+            }
+        }
+
+        private static bool IsUnsupportedMetadata(Exception e)
+        {
+            return e is UnsupportedMetadataException or BadImageFormatException
+                   || e is AggregateException aggregate
+                   && aggregate.Flatten().InnerExceptions.All(IsUnsupportedMetadata);
+        }
+
+        private bool CheckAssemblyCore(Stream assembly, Resolver resolver)
+        {
             if (WouldNoOp)
             {
                 // This method is a no-op in this case so don't bother
@@ -421,20 +443,34 @@ namespace Robust.Shared.ContentPack
             foreach (var fieldHandle in reader.FieldDefinitions)
             {
                 var field = reader.GetFieldDefinition(fieldHandle);
-                var fieldType = field.DecodeSignature(provider, 0);
-                if (IsByRef(fieldType) || IsTypedReference(fieldType))
+                try
                 {
-                    var type = GetTypeFromDefinition(reader, field.GetDeclaringType());
-                    errors.Add(new SandboxError($"Ref fields are not allowed: {type}.{reader.GetString(field.Name)}"));
+                    var fieldType = field.DecodeSignature(provider, 0);
+                    if (IsByRef(fieldType) || IsTypedReference(fieldType))
+                    {
+                        var type = GetTypeFromDefinition(reader, field.GetDeclaringType());
+                        errors.Add(new SandboxError($"Ref fields are not allowed: {type}.{reader.GetString(field.Name)}"));
+                    }
+                }
+                catch (UnsupportedMetadataException e)
+                {
+                    errors.Add(new SandboxError(e));
                 }
             }
 
             foreach (var methodHandle in reader.MethodDefinitions)
             {
                 var method = reader.GetMethodDefinition(methodHandle);
-                var signature = method.DecodeSignature(provider, 0);
-                if (IsTypedReference(signature.ReturnType) || signature.ParameterTypes.Any(IsTypedReference))
-                    errors.Add(new SandboxError($"TypedReference is not allowed: {FormatMethodName(reader, method)}"));
+                try
+                {
+                    var signature = method.DecodeSignature(provider, 0);
+                    if (IsTypedReference(signature.ReturnType) || signature.ParameterTypes.Any(IsTypedReference))
+                        errors.Add(new SandboxError($"TypedReference is not allowed: {FormatMethodName(reader, method)}"));
+                }
+                catch (UnsupportedMetadataException e)
+                {
+                    errors.Add(new SandboxError(e));
+                }
             }
         }
 
@@ -454,6 +490,10 @@ namespace Robust.Shared.ContentPack
             {
                 MTypePrimitive primitive => primitive.TypeCode == PrimitiveTypeCode.TypedReference,
                 MTypeByRef byRef => IsTypedReference(byRef.ElementType),
+                MTypePointer pointer => IsTypedReference(pointer.ElementType),
+                MTypeSZArray array => IsTypedReference(array.ElementType),
+                MTypeWackyArray array => IsTypedReference(array.ElementType),
+                MTypeGeneric generic => generic.TypeArguments.Any(IsTypedReference),
                 MTypeModified modified => IsTypedReference(modified.UnmodifiedType),
                 _ => false
             };
@@ -896,7 +936,9 @@ namespace Robust.Shared.ContentPack
                 ArraySegment<MType> interfaceImpls;
                 MTypeDefined type = GetTypeFromDefinition(reader, typeDefHandle);
 
-                ParseInheritType(type, typeDef.BaseType, out var parent);
+                MType? parent = null;
+                if (!typeDef.BaseType.IsNil)
+                    ParseInheritType(type, typeDef.BaseType, out parent);
 
                 var interfaceImplsCollection = typeDef.GetInterfaceImplementations();
                 if (interfaceImplsCollection.Count == 0)
@@ -1174,7 +1216,7 @@ namespace Robust.Shared.ContentPack
 
             public MType GetFunctionPointerType(MethodSignature<MType> signature)
             {
-                throw new NotImplementedException();
+                throw new UnsupportedMetadataException("Function pointer signatures are not allowed");
             }
 
             public MType GetGenericMethodParameter(int genericContext, int index)
@@ -1194,7 +1236,8 @@ namespace Robust.Shared.ContentPack
 
             public MType GetPinnedType(MType elementType)
             {
-                throw new NotImplementedException();
+                // Local signature inspection checks the underlying type. Pinning does not change it.
+                return elementType;
             }
 
             public MType GetTypeFromSpecification(MetadataReader reader, int genericContext,

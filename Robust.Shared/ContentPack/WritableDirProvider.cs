@@ -5,7 +5,6 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading;
 using Robust.Shared.Utility;
 
 namespace Robust.Shared.ContentPack
@@ -27,7 +26,7 @@ namespace Robust.Shared.ContentPack
         private static readonly Regex ShortNameRegex = new("~[0-9]");
 
         private readonly bool _hideRootDir;
-        private readonly string[] _protectedPaths;
+        private readonly WritablePathProtection _protectedPaths;
 
         public string RootDir { get; }
 
@@ -41,16 +40,18 @@ namespace Robust.Shared.ContentPack
         /// If true, <see cref="IWritableDirProvider.RootDir"/> is reported as null,
         /// and only files that are safe to open from the OS can be written.
         /// </param>
-        /// <param name="protectedPaths">Paths that cannot be written to.</param>
+        /// <param name="protectedPaths">
+        /// Paths that cannot be written to. A trailing slash declares a protected directory whose root may be created.
+        /// </param>
         public WritableDirProvider(DirectoryInfo rootDir, bool hideRootDir, params ResPath[] protectedPaths)
         {
             // FullName does not have a trailing separator, and we MUST have a separator.
             RootDir = rootDir.FullName + Path.DirectorySeparatorChar.ToString();
             _hideRootDir = hideRootDir;
-            _protectedPaths = protectedPaths.Select(p => NormalizePath(GetFullPath(p))).ToArray();
+            _protectedPaths = new WritablePathProtection(protectedPaths, GetFullPath, Path.DirectorySeparatorChar);
         }
 
-        private WritableDirProvider(DirectoryInfo rootDir, bool hideRootDir, string[] protectedPaths)
+        private WritableDirProvider(DirectoryInfo rootDir, bool hideRootDir, WritablePathProtection protectedPaths)
             : this(rootDir, hideRootDir)
         {
             _protectedPaths = protectedPaths;
@@ -157,10 +158,13 @@ namespace Robust.Shared.ContentPack
 
         public IWritableDirProvider OpenSubdirectory(ResPath path)
         {
-            if (!IsDir(path))
+            // Check every segment against the original root before creating a new validation root.
+            var fullPath = GetFullPath(path);
+            CheckSafeName(path, fullPath);
+            if (!Directory.Exists(fullPath))
                 throw new FileNotFoundException();
 
-            var dirInfo = new DirectoryInfo(GetFullPath(path));
+            var dirInfo = new DirectoryInfo(fullPath);
             return new WritableDirProvider(dirInfo, _hideRootDir, _protectedPaths);
         }
 
@@ -245,7 +249,7 @@ namespace Robust.Shared.ContentPack
         {
             var fullPath = GetFullPath(path);
             CheckSafeName(path, fullPath);
-            CheckNotProtected(path, fullPath, allowProtectedRoot);
+            _protectedPaths.CheckNotProtected(path, fullPath, allowProtectedRoot);
             return fullPath;
         }
 
@@ -272,45 +276,33 @@ namespace Robust.Shared.ContentPack
             return segment.Contains(':')
                    || segment.EndsWith('.')
                    || segment.EndsWith(' ')
-                   || ShortNameRegex.IsMatch(segment);
+                   || ShortNameRegex.IsMatch(segment)
+                   || IsWindowsDeviceName(segment);
+        }
+
+        private static bool IsWindowsDeviceName(string segment)
+        {
+            // Windows resolves a DOS device basename even when followed by an extension.
+            // NFKC also covers the superscript digits recognized in COM/LPT device names.
+            var name = segment.Normalize(NormalizationForm.FormKC).Split('.', 2)[0].TrimEnd(' ').ToUpperInvariant();
+            return name is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$"
+                   || name.Length == 4 && (name.StartsWith("COM", StringComparison.Ordinal)
+                                           || name.StartsWith("LPT", StringComparison.Ordinal))
+                                       && name[3] is >= '1' and <= '9';
         }
 
         private void CheckRemovable(ResPath path, string fullPath)
         {
-            if (_protectedPaths.Length == 0)
+            if (_protectedPaths.IsEmpty)
                 return;
 
-            CheckNotProtected(path, fullPath);
-
-            // Removing a directory also removes everything in it.
-            var directory = NormalizePath(fullPath) + Path.DirectorySeparatorChar;
-            if (_protectedPaths.Any(p => p.StartsWith(directory, StringComparison.Ordinal)))
-                throw new ArgumentException($"Path contains protected files: {path}");
+            _protectedPaths.CheckRemovable(path, fullPath);
 
             if (fullPath.Length > RootDir.Length
                 && fullPath[RootDir.Length..].Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Any(IsAlias))
             {
                 throw new ArgumentException($"File name is not allowed: {path}");
             }
-        }
-
-        private void CheckNotProtected(ResPath path, string fullPath, bool allowRoot = false)
-        {
-            var normalized = NormalizePath(fullPath);
-            foreach (var protectedPath in _protectedPaths)
-            {
-                if (normalized == protectedPath && !allowRoot
-                    || normalized.StartsWith(protectedPath + Path.DirectorySeparatorChar, StringComparison.Ordinal))
-                {
-                    throw new ArgumentException($"Path is protected: {path}");
-                }
-            }
-        }
-
-        private static string NormalizePath(string path)
-        {
-            // File systems can be case and normalization insensitive.
-            return path.TrimEnd(Path.DirectorySeparatorChar).Normalize(NormalizationForm.FormKC).ToUpperInvariant();
         }
 
         /// <summary>

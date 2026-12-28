@@ -97,7 +97,7 @@ namespace Robust.Client.Graphics
         /// </summary>
         void PushDebugGroup(string name);
 
-        /// <inheritdoc cref="PushDebugGroup"/>
+        /// <summary>Ends the current debug group. Does nothing if no debugger is attached.</summary>
         void PopDebugGroup();
     }
 }

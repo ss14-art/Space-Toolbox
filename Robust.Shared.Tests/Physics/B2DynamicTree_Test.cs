@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Reflection;
 using NUnit.Framework;
 using Robust.Shared.Maths;
 using Robust.Shared.Physics;
@@ -106,6 +107,21 @@ namespace Robust.Shared.Tests.Physics
             var tree = new B2DynamicTree<int>();
             Assert.Throws<IndexOutOfRangeException>(() =>
                 tree.PartitionMid(new DynamicTree.Proxy[64], new Vector2[4], 64));
+        }
+
+        [Test]
+        public void QueryReportsInvalidProxyContext()
+        {
+            var tree = new B2DynamicTree<int>();
+            var root = typeof(B2DynamicTree<int>).GetField("_root", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            root.SetValue(tree, new DynamicTree.Proxy(int.MaxValue));
+
+            var error = Assert.Throws<Exception>(() => tree.Query(_ => true, Box2.UnitCentered));
+            Assert.That(error!.Message, Does.Contain($"id={int.MaxValue}"));
+            Assert.That(error.InnerException, Is.TypeOf<IndexOutOfRangeException>());
+            var maskedError = Assert.Throws<IndexOutOfRangeException>(() =>
+                tree.Query(Box2.UnitCentered, uint.MaxValue, (_, _) => true));
+            Assert.That(maskedError!.Message, Does.Contain($"id={int.MaxValue}"));
         }
 
         [Test]

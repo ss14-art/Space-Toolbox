@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Buffers;
 using Lidgren.Network;
 using Robust.Shared.Network.Transfer;
 using Robust.Shared.Serialization;
@@ -23,7 +22,8 @@ internal sealed class MsgTransferData : NetMessage
             throw new Exception("Buffer size is too large");
 
         buffer.AssertAtLeastSize(length);
-        var arr = ArrayPool<byte>.Shared.Rent(length);
+        // Transfer streams may outlive their consumers; received buffers must not be pooled.
+        var arr = new byte[length];
         buffer.ReadBytes(arr, 0, length);
 
         Data = new ArraySegment<byte>(arr, 0, length);

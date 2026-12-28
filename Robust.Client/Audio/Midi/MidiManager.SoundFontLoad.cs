@@ -99,6 +99,7 @@ internal sealed partial class MidiManager
         _midiSawmill.Debug($"Loading soundfonts from content directory {ContentCustomSoundfontDirectory}");
         foreach (var file in _resourceManager.ContentFindFiles(ContentCustomSoundfontDirectory))
         {
+            // The safety check identifies compression from the file data, not its extension.
             if (file.Extension != "sf2" && file.Extension != "dls" && file.Extension != "sf3") continue;
             _midiSawmill.Debug($"Loading content soundfont {file}");
 
@@ -144,7 +145,18 @@ internal sealed partial class MidiManager
 
     internal static bool IsUserSoundfontPath(ResPath path)
     {
-        return path.CanonPath.StartsWith("/soundfonts/", StringComparison.Ordinal) && !path.CanonPath.Contains("..");
+        if (!path.CanonPath.StartsWith("/soundfonts/", StringComparison.Ordinal) || !ResPath.IsValidPath(path.CanonPath))
+            return false;
+
+        foreach (var segment in path.CanonPath.Split(ResPath.Separator))
+        {
+            // Win32 also normalizes trailing spaces in path segments. Reject such traversal aliases here
+            // rather than allowing a native soundfont read outside the protected directory.
+            if (segment.TrimEnd(' ') == "..")
+                return false;
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -249,8 +261,16 @@ internal sealed partial class MidiManager
                         data = file.CopyToArray();
                     }
 
-                    if (!IsSafeSoundfont(data))
+                    if (!IsSafeSoundfont(data, out var compressedUnsupported))
+                    {
+                        if (compressedUnsupported)
+                        {
+                            throw new InvalidOperationException(
+                                $"Compressed content soundfont {path} is disabled until FluidSynth 2.6.4 or newer is shipped");
+                        }
+
                         throw new InvalidOperationException($"Content soundfont is malformed: {path}");
+                    }
 
                     _contentCache[path] = data;
                 }

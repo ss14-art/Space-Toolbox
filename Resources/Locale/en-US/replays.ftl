@@ -18,7 +18,7 @@ cmd-replay-stop-help = replay_stop
 cmd-replay-load-desc = Load and start a replay.
 cmd-replay-load-help = replay_load [replay file]
     Opens a file dialog if no file is given.
-cmd-replay-load-hint = Replay folder
+cmd-replay-load-hint = Replay file
 
 cmd-replay-skip-desc = Skip forwards or backwards in time.
 cmd-replay-skip-help = replay_skip <tick or timespan>

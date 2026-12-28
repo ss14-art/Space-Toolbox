@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
+using Robust.Shared.Utility;
 using OpenToolkit.Graphics.OpenGL4;
 
 namespace Robust.Client.Graphics.Clyde;
@@ -141,15 +143,50 @@ internal partial class Clyde
             return;
         }
 
-        // Nothing got drawn in the group, so drop it.
-        if (_queuedRenderCommands[count - 1].Type == RenderCommandType.PushDebugGroup)
+        // Remove a still-queued matching push if this group performed no draws. State-only commands
+        // must remain in their original order: an overlay may set/reset a scissor or shader without drawing.
+        var emptyGroupStart = FindEmptyDebugGroupStart(_queuedRenderCommands, static command => command.Type);
+        if (emptyGroupStart >= 0)
         {
-            _queuedRenderCommands.RemoveAt(count - 1);
-            _queuedDebugGroupNames.RemoveAt(_queuedDebugGroupNames.Count - 1);
+            var nameIndex = _queuedRenderCommands[emptyGroupStart].PushDebugGroup.NameIndex;
+            _queuedRenderCommands.RemoveAt(emptyGroupStart);
+            // Names are indexed by commands, so only remove the last name. Any other unused names
+            // are discarded when the render queue is cleared, without disturbing live indices.
+            if (nameIndex == _queuedDebugGroupNames.Count - 1)
+                _queuedDebugGroupNames.RemoveAt(nameIndex);
             return;
         }
 
         AllocRenderCommand(RenderCommandType.PopDebugGroup);
+    }
+
+    /// <summary>
+    /// Finds the matching queued push for a group without rendered work. A group whose push was
+    /// already emitted (e.g. at a queue flush) cannot be removed and needs a matching pop.
+    /// </summary>
+    internal static int FindEmptyDebugGroupStart<T>(RefList<T> commands, Func<T, RenderCommandType> getType)
+    {
+        var depth = 0;
+        for (var i = commands.Count - 1; i >= 0; i--)
+        {
+            switch (getType(commands[i]))
+            {
+                // Clears also perform rendered work, unlike commands that merely change state.
+                case RenderCommandType.DrawBatch:
+                case RenderCommandType.Clear:
+                    return -1;
+                case RenderCommandType.PopDebugGroup:
+                    depth++;
+                    break;
+                case RenderCommandType.PushDebugGroup:
+                    if (depth == 0)
+                        return i;
+                    depth--;
+                    break;
+            }
+        }
+
+        return -1;
     }
 
     /// <summary>
@@ -204,13 +241,15 @@ internal partial class Clyde
 
     private void GLPushDebugGroup(string name)
     {
+        // OpenToolkit marshals the string as UTF-8. GL expects a byte length, not UTF-16 code units.
+        var byteCount = Encoding.UTF8.GetByteCount(name);
         if (_isGLKhrDebugESExtension)
         {
-            GL.Khr.PushDebugGroup((DebugSource) DebugSourceExternal.DebugSourceApplication, 0, name.Length, name);
+            GL.Khr.PushDebugGroup((DebugSource) DebugSourceExternal.DebugSourceApplication, 0, byteCount, name);
         }
         else
         {
-            GL.PushDebugGroup(DebugSourceExternal.DebugSourceApplication, 0, name.Length, name);
+            GL.PushDebugGroup(DebugSourceExternal.DebugSourceApplication, 0, byteCount, name);
         }
     }
 

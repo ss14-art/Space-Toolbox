@@ -14,15 +14,33 @@ namespace Robust.Shared.ContentPack
     {
         // Just a simple tree. No need to over complicate this.
         private readonly DirectoryNode _rootDirectoryNode;
+        private readonly string _basePath;
+        private readonly WritablePathProtection _protectedPaths;
 
-        public VirtualWritableDirProvider()
+        public VirtualWritableDirProvider() : this([])
         {
-            _rootDirectoryNode = new();
         }
 
-        private VirtualWritableDirProvider(DirectoryNode node)
+        internal VirtualWritableDirProvider(ResPath[] protectedPaths)
+        {
+            _rootDirectoryNode = new();
+            _basePath = string.Empty;
+            _protectedPaths = new WritablePathProtection(protectedPaths, GetFullPath, ResPath.Separator);
+        }
+
+        private VirtualWritableDirProvider(DirectoryNode node, string basePath, WritablePathProtection protectedPaths)
         {
             _rootDirectoryNode = node;
+            _basePath = basePath;
+            _protectedPaths = protectedPaths;
+        }
+
+        private string GetFullPath(ResPath path)
+        {
+            if (!path.IsRooted)
+                throw new ArgumentException("Path must be rooted", nameof(path));
+
+            return _basePath + path.Clean().CanonPath;
         }
 
         /// <inheritdoc />
@@ -36,6 +54,7 @@ namespace Robust.Shared.ContentPack
             }
 
             path = path.Clean();
+            _protectedPaths.CheckNotProtected(path, GetFullPath(path), allowDirectoryRoot: true);
 
             var directory = _rootDirectoryNode;
 
@@ -67,6 +86,7 @@ namespace Robust.Shared.ContentPack
             }
 
             path = path.Clean();
+            _protectedPaths.CheckRemovable(path, GetFullPath(path));
 
             var pathParent = path.Directory;
 
@@ -109,6 +129,12 @@ namespace Robust.Shared.ContentPack
                 throw new ArgumentException("Path must be rooted", nameof(path));
             }
 
+            path = path.Clean();
+            var canRead = (access & FileAccess.Read) != 0;
+            var canWrite = (access & FileAccess.Write) != 0;
+            if (fileMode != FileMode.Open || canWrite)
+                _protectedPaths.CheckNotProtected(path, GetFullPath(path));
+
             var parentPath = path.Directory;
             if (!TryGetNodeAt(parentPath, out var parent) || !(parent is DirectoryNode parentDir))
             {
@@ -150,7 +176,7 @@ namespace Robust.Shared.ContentPack
                         fileNode.Contents.SetLength(0);
                     }
 
-                    return new VirtualFileStream(fileNode.Contents, true, true, 0);
+                    return new VirtualFileStream(fileNode.Contents, canRead, canWrite, 0);
                 }
 
                 case FileMode.CreateNew:
@@ -163,7 +189,7 @@ namespace Robust.Shared.ContentPack
                     fileNode = new FileNode();
                     parentDir.Children.Add(fileName, fileNode);
 
-                    return new VirtualFileStream(fileNode.Contents, true, true, 0);
+                    return new VirtualFileStream(fileNode.Contents, canRead, canWrite, 0);
                 }
 
                 case FileMode.Open:
@@ -173,7 +199,7 @@ namespace Robust.Shared.ContentPack
                         throw new FileNotFoundException();
                     }
 
-                    return new VirtualFileStream(fileNode.Contents, true, true, 0);
+                    return new VirtualFileStream(fileNode.Contents, canRead, canWrite, 0);
                 }
 
                 case FileMode.OpenOrCreate:
@@ -184,7 +210,7 @@ namespace Robust.Shared.ContentPack
                         parentDir.Children.Add(fileName, fileNode);
                     }
 
-                    return new VirtualFileStream(fileNode.Contents, true, true, 0);
+                    return new VirtualFileStream(fileNode.Contents, canRead, canWrite, 0);
                 }
 
                 case FileMode.Truncate:
@@ -196,7 +222,7 @@ namespace Robust.Shared.ContentPack
 
                     fileNode.Contents.SetLength(0);
 
-                    return new VirtualFileStream(fileNode.Contents, true, true, 0);
+                    return new VirtualFileStream(fileNode.Contents, canRead, canWrite, 0);
                 }
 
                 default:
@@ -211,6 +237,25 @@ namespace Robust.Shared.ContentPack
 
             if (!newPath.IsRooted)
                 throw new ArgumentException("Path must be rooted", nameof(newPath));
+
+            oldPath = oldPath.Clean();
+            newPath = newPath.Clean();
+            _protectedPaths.CheckRemovable(oldPath, GetFullPath(oldPath));
+            RenameProtected(oldPath, newPath);
+        }
+
+        /// <summary>
+        /// Rename a file even if it is protected, for engine code.
+        /// </summary>
+        internal void RenameProtected(ResPath oldPath, ResPath newPath)
+        {
+            if (!oldPath.IsRooted || !newPath.IsRooted)
+                throw new ArgumentException("Paths must be rooted");
+
+            oldPath = oldPath.Clean();
+            newPath = newPath.Clean();
+            // Renaming a directory into a protected ancestor would introduce arbitrary protected descendants.
+            _protectedPaths.CheckRemovable(newPath, GetFullPath(newPath));
 
             if (!TryGetNodeAt(oldPath.Directory, out var parent) || parent is not DirectoryNode sourceDir)
                 throw new ArgumentException("Source directory does not exist.");
@@ -278,7 +323,7 @@ namespace Robust.Shared.ContentPack
             if (!TryGetNodeAt(path, out var node) || node is not DirectoryNode dirNode)
                 throw new FileNotFoundException();
 
-            return new VirtualWritableDirProvider(dirNode);
+            return new VirtualWritableDirProvider(dirNode, GetFullPath(path).TrimEnd(ResPath.Separator), _protectedPaths);
         }
 
         private interface INode
@@ -352,6 +397,9 @@ namespace Robust.Shared.ContentPack
 
             public override void Write(byte[] buffer, int offset, int count)
             {
+                if (!CanWrite)
+                    throw new NotSupportedException("Cannot write to this stream.");
+
                 _source.Position = Position;
                 _source.Write(buffer, offset, count);
                 Position = _source.Position;
@@ -360,7 +408,7 @@ namespace Robust.Shared.ContentPack
             public override bool CanRead { get; }
             public override bool CanSeek => true;
             public override bool CanWrite { get; }
-            public override long Length => _source.Position;
+            public override long Length => _source.Length;
             public override long Position { get; set; }
         }
     }

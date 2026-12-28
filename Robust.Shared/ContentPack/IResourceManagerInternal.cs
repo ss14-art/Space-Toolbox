@@ -21,6 +21,7 @@ namespace Robust.Shared.ContentPack
         /// </param>
         /// <param name="protectedPaths">
         /// Paths in <see cref="IResourceManager.UserData"/> that cannot be written to through it.
+        /// A trailing slash declares a protected directory whose root may be created.
         /// </param>
         void Initialize(string? userData, bool hideUserDataDir, params ResPath[] protectedPaths);
 

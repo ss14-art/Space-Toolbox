@@ -1424,6 +1424,9 @@ namespace Robust.Shared.Physics
                     continue;
                 }
 
+                if ((uint)(int)nodeId >= (uint)nodes.Length)
+                    throw new IndexOutOfRangeException($"Invalid B2DynamicTree.Query proxy: id={nodeId}");
+
                 ref var node = ref nodes[nodeId];
 
                 if (node.Aabb.Intersects(aabb) && (node.CategoryBits & maskBits) != 0)
@@ -2037,10 +2040,10 @@ namespace Robust.Shared.Physics
                     continue;
                 }
 
-                // Match upstream's checked array access, retain fork diagnostics.
-                ref var node = ref nodes[nodeId];
                 try
                 {
+                    // Match upstream's checked array access, retain fork diagnostics for an invalid index too.
+                    ref var node = ref nodes[nodeId];
                     if (node.Aabb.Intersects(aabb))
                     {
                         if (node.IsLeaf)
@@ -2060,7 +2063,10 @@ namespace Robust.Shared.Physics
                 }
                 catch (Exception e)
                 {
-                    throw new Exception($"Exception inside of B2DynamicTree.Query<{typeof(TState)}>: id={nodeId} node={node}", e);
+                    var description = (uint)(int)nodeId < (uint)nodes.Length
+                        ? nodes[nodeId].ToString()
+                        : "<out of range>";
+                    throw new Exception($"Exception inside of B2DynamicTree.Query<{typeof(TState)}>: id={nodeId} node={description}", e);
                 }
             }
         }

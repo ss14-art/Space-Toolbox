@@ -58,7 +58,7 @@ END TEMPLATE-->
 
 ### Breaking changes
 
-* `IAudioSource.Gain` and `Volume` no longer include occlusion when read. Use `FinalGain` for that.
+* `IAudioSource.Gain` and `Volume` no longer include occlusion when read. Use `FinalGain` for the combined gain; on EFX-capable devices, occlusion is applied separately by a filter.
 * Colors passed to `DrawPrimitives` and filled `DrawCircle` are no longer converted from sRGB twice, so they will look brighter. Remove any `Color.ToSrgb` calls that made up for it.
 * `DrawVertexUV2DColor.Color` is documented as sRGB and not linear which is how it was already being rendered. Remove any `Color.FromSrgb` calls for it.
 * Content can no longer define ref fields, or write to readonly fields of other assemblies.
@@ -66,7 +66,7 @@ END TEMPLATE-->
 * `ControlRenderArguments.Total` and `ControlRenderArguments.CoordinateTransform` are now internal.
 * `IDynamicTypeFactory` and `ISandboxHelper` can no longer create delegates.
 * Content on the client can only write files with known safe extensions to user data, and can no longer modify the client config or `/soundfonts`.
-* Malformed soundfonts from content are now rejected. User soundfonts can only be loaded from `/soundfonts`.
+* Malformed soundfonts from content are now rejected. Vorbis-compressed content soundfonts (SF3) remain temporarily disabled until the bundled FluidSynth is at least 2.6.4; user-installed soundfonts can only be loaded from `/soundfonts`.
 * MIDI NRPN events are now ignored.
 * `MapLightComponent.AmbientLightColor`, `SharedMapSystem.SetAmbientLight`, `GetClearColorEvent.Color` and `IClyde.GetClearColor` are now sRGB. Remove any `Color.FromSrgb` calls from values passed to them.
 * `LightLevelSystem` light colors are now sRGB instead of linear. Use `Color.ToLinear()` before doing any maths on them.
@@ -76,7 +76,8 @@ END TEMPLATE-->
 * Added `ClientGain` to `IAudioSource` and `AudioComponent`, a multiplier for clients to change how loud they hear a sound without it being overwritten.
 * `replay_load` opens the FileDialogManager if no args are supplied.
 * Replays now have their own compression level cvar, `replay.compress_level` (default 9) instead of using `net.pvs_compress_level` (default 3).
-* `MarkupNode` is now lazy-loaded and only allocates the attributes dictionary when accessed. To avoid the allocation use `node.TryGetAttribute`.
+* The default `replay.replay_tick_batchSize` increased from 1 MiB to 16 MiB for better compression. The default `replay.loaded_block_window` decreased from 8 to 2 to limit decoded replay cache memory; actual usage also includes decoded objects and batch overhead.
+* `MarkupNode` now lazily allocates its attributes dictionary when `Attributes` is accessed. Use `node.TryGetAttribute` to avoid the allocation.
 * Added `LinearColor` for colors in linear light, and `Color.ToLinear()` to get one.
 
 ### Bugfixes
@@ -208,7 +209,6 @@ END TEMPLATE-->
 ### Other
 
 * Test pairs now also fail on errors logged while starting up.
-* `replay.replay_tick_batchSize` (default 1MB) is now set to 16MB to further increase compression of replays.
 
 ### Internal
 

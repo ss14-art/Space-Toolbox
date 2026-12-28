@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Reflection.Metadata;
 using ILVerify;
@@ -37,24 +38,14 @@ namespace Robust.Shared.ContentPack
                     return TryFindDeclaredMethod(reader, typeDef, method, out _);
                 case MMemberRefField field:
                 {
-                    var wantType = CanonType(field.FieldType);
-
                     foreach (var handle in def.GetFields())
                     {
                         var fieldDef = reader.GetFieldDefinition(handle);
                         if (!reader.StringComparer.Equals(fieldDef.Name, field.Name))
                             continue;
 
-                        try
-                        {
-                            if (CanonType(fieldDef.DecodeSignature(new TypeProvider(), 0)) == wantType)
-                                return true;
-                        }
-                        catch (Exception e) when (e is NotImplementedException or BadImageFormatException
-                                                      or UnsupportedMetadataException)
-                        {
-                            // Can't be what was referenced.
-                        }
+                        if (FieldSignatureMatches(reader, fieldDef, field))
+                            return true;
                     }
 
                     return false;
@@ -62,6 +53,53 @@ namespace Robust.Shared.ContentPack
                 default:
                     throw new ArgumentOutOfRangeException(nameof(memberRef));
             }
+        }
+
+        private static bool FieldSignatureMatches(
+            MetadataReader reader,
+            FieldDefinition field,
+            MMemberRefField reference,
+            bool substituteGenericArguments = false)
+        {
+            try
+            {
+                var declared = field.DecodeSignature(new TypeProvider(), 0);
+                if (CanonType(declared) == CanonType(reference.FieldType))
+                    return true;
+
+                // MemberRef signatures may retain generic placeholders, or name the instantiated
+                // type. Compare both in the context of the same generic parent as well.
+                if (substituteGenericArguments && reference.ParentType is MTypeGeneric generic)
+                {
+                    return CanonType(SubstituteTypeArguments(declared, generic.TypeArguments))
+                           == CanonType(SubstituteTypeArguments(reference.FieldType, generic.TypeArguments));
+                }
+            }
+            catch (Exception e) when (e is NotImplementedException or BadImageFormatException or UnsupportedMetadataException)
+            {
+                // Can't be represented by the whitelist.
+            }
+
+            return false;
+        }
+
+        private static MType SubstituteTypeArguments(MType type, ImmutableArray<MType> arguments)
+        {
+            // Substitution is one level: a type argument may itself be a placeholder from the
+            // caller's generic context and must not be reinterpreted as a member's placeholder.
+            return type switch
+            {
+                MTypeGenericTypePlaceHolder p when (uint) p.Index < (uint) arguments.Length => arguments[p.Index],
+                MTypeGeneric g => new MTypeGeneric(SubstituteTypeArguments(g.GenericType, arguments),
+                    ImmutableArray.CreateRange(g.TypeArguments.Select(t => SubstituteTypeArguments(t, arguments)))),
+                MTypeSZArray a => new MTypeSZArray(SubstituteTypeArguments(a.ElementType, arguments)),
+                MTypeWackyArray a => new MTypeWackyArray(SubstituteTypeArguments(a.ElementType, arguments), a.Shape),
+                MTypeByRef b => new MTypeByRef(SubstituteTypeArguments(b.ElementType, arguments)),
+                MTypePointer p => new MTypePointer(SubstituteTypeArguments(p.ElementType, arguments)),
+                MTypeModified m => new MTypeModified(SubstituteTypeArguments(m.UnmodifiedType, arguments),
+                    SubstituteTypeArguments(m.ModifierType, arguments), m.Required),
+                _ => type,
+            };
         }
 
         private static bool TryFindDeclaredMethod(

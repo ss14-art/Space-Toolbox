@@ -128,18 +128,11 @@ namespace Robust.Client
                     deps.Register<IClyde, Clyde>();
                     deps.Register<IClipboardManager, Clyde>();
                     deps.Register<IClydeInternal, Clyde>();
-                    // AudioManager crashes while loading sounds if there is no audio device,
-                    // so fall back to the headless one.
-                    if (AudioManager.IsAudioAvailable())
-                    {
-                        deps.Register<IAudioManager, AudioManager>();
-                        deps.Register<IAudioInternal, AudioManager>();
-                    }
-                    else
-                    {
-                        deps.Register<IAudioManager, HeadlessAudioManager>();
-                        deps.Register<IAudioInternal, HeadlessAudioManager>();
-                    }
+                    // Audio device selection must wait until the configuration has loaded.
+                    deps.Register<AudioManager>();
+                    deps.Register<HeadlessAudioManager>();
+                    deps.Register<IAudioManager, ConfiguredAudioManager>();
+                    deps.Register<IAudioInternal, ConfiguredAudioManager>();
                     deps.Register<IInputManager, ClydeInputManager>();
                     deps.Register<IUriOpener, UriOpener>();
                     deps.Register<ISystemFontManager, SystemFontManager>();

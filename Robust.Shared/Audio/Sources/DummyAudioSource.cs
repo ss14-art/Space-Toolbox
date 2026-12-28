@@ -1,3 +1,4 @@
+using System;
 using System.Numerics;
 using Robust.Shared.Audio.Effects;
 using Robust.Shared.Serialization.Manager.Attributes;
@@ -65,7 +66,8 @@ internal partial class DummyAudioSource : IAudioSource
     public float ClientGain { get; set; } = 1f;
 
     /// <inheritdoc />
-    public float FinalGain => Gain * ClientGain;
+    // Headless audio does not have an EFX filter; mirror the non-EFX source gain.
+    public float FinalGain => Gain * ClientGain * MathF.Exp(-Occlusion * 0.3f);
 
     /// <inheritdoc />
     [DataField]

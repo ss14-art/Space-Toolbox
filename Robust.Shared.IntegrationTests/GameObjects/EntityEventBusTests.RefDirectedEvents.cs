@@ -88,7 +88,45 @@ namespace Robust.UnitTesting.Shared.GameObjects
             Assert.That(system.Received, Is.SameAs(ev));
         }
 
+        [Test]
+        public void RefObjectReplacementSurvivesHandlerException()
+        {
+            var simulation = RobustServerSimulation
+                .NewSimulation()
+                .RegisterComponents(factory => factory.RegisterClass<DummyComponent>())
+                .RegisterEntitySystems(factory => factory.LoadExtraSystemType<ReplaceAndThrowEventSystem>())
+                .InitializeInstance();
+
+            var entMan = simulation.Resolve<IEntityManager>();
+            var mapSys = entMan.System<SharedMapSystem>();
+            mapSys.CreateMap(out var map);
+            var entity = entMan.Spawn(null, new MapCoordinates(0, 0, map));
+            entMan.AddComponent<DummyComponent>(entity);
+
+            object ev = new SwapEvent();
+            var system = entMan.System<ReplaceAndThrowEventSystem>();
+            Assert.Throws<InvalidOperationException>(() => entMan.EventBus.RaiseLocalEvent(entity, ref ev));
+            Assert.That(ev, Is.SameAs(system.Replacement));
+        }
+
         private sealed class SwapEvent;
+
+        [Reflect(false)]
+        private sealed class ReplaceAndThrowEventSystem : EntitySystem
+        {
+            public readonly SwapEvent Replacement = new();
+
+            public override void Initialize()
+            {
+                SubscribeLocalEvent<DummyComponent, SwapEvent>(OnReplaceAndThrow);
+            }
+
+            private void OnReplaceAndThrow(EntityUid uid, DummyComponent component, ref SwapEvent args)
+            {
+                args = Replacement;
+                throw new InvalidOperationException("Handler interrupted dispatch");
+            }
+        }
 
         [Reflect(false)]
         private sealed class SwapEventSystem : EntitySystem

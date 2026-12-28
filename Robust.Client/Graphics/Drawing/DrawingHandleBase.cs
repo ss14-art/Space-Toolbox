@@ -229,7 +229,8 @@ namespace Robust.Client.Graphics
     }
 
     /// <summary>
-    ///     2D Vertex that contains position and UV coordinates, and a modulation colour (sRGB, the vertex shader converts it to linear).
+    ///     2D Vertex that contains position and UV coordinates, and a modulation colour (sRGB). The default shader preset converts it to linear.
+    ///     Raw shaders that consume the modulation attribute must perform the conversion themselves.
     ///     NOTE: This is directly cast into Clyde Vertex2D!!!!
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -241,7 +242,7 @@ namespace Robust.Client.Graphics
 
         /// <summary>
         ///     Modulation colour for this vertex.
-        ///     Note that this color is in sRGB, the vertex shader converts it to linear.
+        ///     This color is in sRGB. The default shader preset converts it to linear; raw shaders must do so explicitly.
         /// </summary>
         public Color Color;
 

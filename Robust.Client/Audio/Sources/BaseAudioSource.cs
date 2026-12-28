@@ -207,7 +207,11 @@ public abstract class BaseAudioSource : IAudioSource
     /// <inheritdoc />
     public float Gain
     {
-        get => _gain;
+        get
+        {
+            _checkDisposed();
+            return _gain;
+        }
         set
         {
             if (float.IsNaN(value))

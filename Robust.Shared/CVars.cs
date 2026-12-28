@@ -2062,9 +2062,11 @@ namespace Robust.Shared
         /// Number of replay data blocks (each ≈ one <c>data_N</c> file) the client keeps resident in memory
         /// at once during playback. The full replay is no longer loaded entirely into RAM; blocks are read
         /// lazily and evicted (LRU) once this window is exceeded. Higher values use more memory but reduce
-        /// re-reads when scrubbing back and forth. Minimum effective value is 2.
+        /// re-reads when scrubbing back and forth. Minimum effective value is 2. At the default
+        /// recording batch threshold (16 MiB), two blocks contain roughly 32 MiB of serialized input,
+        /// before deserialization overhead and batch overshoot.
         /// </summary>
-        public static readonly CVarDef<int> ReplayLoadedBlockWindow = CVarDef.Create("replay.loaded_block_window", 8);
+        public static readonly CVarDef<int> ReplayLoadedBlockWindow = CVarDef.Create("replay.loaded_block_window", 2);
 
         /// <summary>
         /// Whether or not server-side replay recording is enabled.

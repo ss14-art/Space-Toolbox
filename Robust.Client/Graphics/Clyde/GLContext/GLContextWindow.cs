@@ -168,8 +168,19 @@ namespace Robust.Client.Graphics.Clyde
 
             private void BlitSecondaryWindows()
             {
-                // Only got main window.
-                if (Clyde._windows.Count == 1)
+                // Do not wait on the GPU if no secondary window will actually be blitted.
+                // Hidden secondary windows do not consume their render targets this frame.
+                bool hasVisibleSecondaryWindow = false;
+                foreach (var window in _windowData.Values)
+                {
+                    if (window.Reg.IsMainWindow || !window.Reg.IsVisible)
+                        continue;
+
+                    hasVisibleSecondaryWindow = true;
+                    break;
+                }
+
+                if (!hasVisibleSecondaryWindow)
                     return;
 
                 if (!Clyde._hasGLFenceSync && Clyde._cfg.GetCVar(CVars.DisplayForceSyncWindows))

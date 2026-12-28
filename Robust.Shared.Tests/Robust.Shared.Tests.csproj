@@ -23,6 +23,8 @@
     <PackageReference Include="SpaceWizards.NetSerializer" />
     <!-- MsgState tests exercise the real native codec on every CI platform. -->
     <PackageReference Include="Robust.Natives.Zstd" />
+    <!-- Metadata regression tests supply their own resolver. -->
+    <PackageReference Include="Microsoft.ILVerification" />
     <ProjectReference Include="..\Robust.Shared.Maths.Tests\Robust.Shared.Maths.Tests.csproj" />
     <ProjectReference Include="..\Robust.Shared.Maths\Robust.Shared.Maths.csproj"/>
     <ProjectReference Include="..\Robust.Shared.Maths.Testing\Robust.Shared.Maths.Testing.csproj"/>

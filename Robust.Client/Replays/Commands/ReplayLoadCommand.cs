@@ -1,5 +1,6 @@
 using System;
-using System.IO.Compression;
+using System.IO;
+using System.Threading.Tasks;
 using System.Linq;
 using JetBrains.Annotations;
 using Robust.Client.Replays.Loading;
@@ -59,17 +60,28 @@ public sealed partial class ReplayLoadCommand : BaseReplayCommand
             return;
         }
 
-        var stream = _resMan.UserData.OpenRead(file);
-        var provider = new ReplayFileReaderZip(new ZipArchive(stream), ReplayConstants.ReplayZipFolder);
+        LoadFromPath(shell, file);
+    }
 
-        _loadMan.LoadAndStartReplay(provider);
+    private async void LoadFromPath(IConsoleShell shell, ResPath file)
+    {
+        try
+        {
+            await LoadReplayStreamAsync(_resMan.UserData.OpenRead(file));
+        }
+        catch (Exception e)
+        {
+            shell.WriteError($"Failed to load replay: {e.Message}");
+        }
     }
 
     private async void LoadFromFileDialog(IConsoleShell shell)
     {
         try
         {
-            var stream = await _fileDialog.OpenFile(new FileDialogFilters(new FileDialogFilters.Group("zip")));
+            var stream = await _fileDialog.OpenFile(
+                new FileDialogFilters(new FileDialogFilters.Group("zip")),
+                FileAccess.Read);
             if (stream == null)
                 return; // Cancelled.
 
@@ -88,13 +100,19 @@ public sealed partial class ReplayLoadCommand : BaseReplayCommand
                 return;
             }
 
-            var provider = new ReplayFileReaderZip(new ZipArchive(stream), ReplayConstants.ReplayZipFolder);
-            _loadMan.LoadAndStartReplay(provider);
+            await LoadReplayStreamAsync(stream);
         }
         catch (Exception e)
         {
             shell.WriteError($"Failed to load replay: {e.Message}");
         }
+    }
+
+    private async Task LoadReplayStreamAsync(Stream stream)
+    {
+        // The reader takes ownership of the stream, including when opening a corrupt archive fails.
+        var provider = ReplayFileReaderZip.OpenArchive(stream, ReplayConstants.ReplayZipFolder);
+        await _loadMan.LoadAndStartReplayWithOverrideAsync(provider);
     }
 
     public override CompletionResult GetCompletion(IConsoleShell shell, string[] args)

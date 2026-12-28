@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Buffers;
 using System.IO;
 using System.Net; // Starlight-edit
 using System.Threading;
@@ -61,9 +60,8 @@ internal sealed class TransferImplLidgren(
 
         BaseTransferManager.ReceivedDataMetrics.Inc(data.Data.Count);
 
-        // Starlight-start: the pooled buffer is returned on every path except when the channel takes it,
-        // and a rejected transfer must not reach the net message handler as an Error with a stack trace
-        var returnBuffer = true;
+        // Starlight-start: a rejected transfer must not reach the net message handler as an Error with a stack trace.
+        // Received message buffers are owned by the GC, including buffers retained by the channel.
         try
         {
             // Header message
@@ -94,18 +92,12 @@ internal sealed class TransferImplLidgren(
                 }
 
                 channel.WriteAsync(data.Data).AsTask().Wait();
-                returnBuffer = false;
 
                 HandlePostData(flags, transferId, channel);
             }
         }
         catch (ProtocolViolationException)
         {
-        }
-        finally
-        {
-            if (returnBuffer)
-                ArrayPool<byte>.Shared.Return(data.Data.Array);
         }
         // Starlight-end
     }

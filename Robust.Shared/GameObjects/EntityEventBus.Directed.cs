@@ -241,8 +241,15 @@ namespace Robust.Shared.GameObjects
             var type = copy.GetType();
             ref var unitRef = ref ExtractUnitRef(ref copy, type);
 
-            RaiseLocalEventCore(uid, ref unitRef, _eventData.GetValueOrDefault(type), broadcast);
-            args = copy;
+            try
+            {
+                RaiseLocalEventCore(uid, ref unitRef, _eventData.GetValueOrDefault(type), broadcast);
+            }
+            finally
+            {
+                // Preserve by-ref changes from handlers even if dispatch is interrupted by an exception.
+                args = copy;
+            }
         }
 
         /// <summary>

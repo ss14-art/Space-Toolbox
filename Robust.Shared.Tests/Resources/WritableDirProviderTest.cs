@@ -69,6 +69,13 @@ namespace Robust.Shared.Tests.Resources
         [TestCase("/foo.txt:bar.txt")]
         [TestCase("/PROTEC~1.TOML")]
         [TestCase("/foo.app/foo.txt")]
+        [TestCase("/NUL.txt")]
+        [TestCase("/con.TXT")]
+        [TestCase("/aux.log")]
+        [TestCase("/LPT¹.txt")]
+        [TestCase("/COM2.backup.txt")]
+        [TestCase("/CON .txt")]
+        [TestCase("/CONOUT$.txt")]
         [TestCase("/foo.{21EC2020-3AEA-1069-A2DD-08002B30309D}/foo.txt")]
         public void TestUnsafeNamesBlocked(string path)
         {
@@ -97,6 +104,35 @@ namespace Robust.Shared.Tests.Resources
         }
 
         [Test]
+        public void TestCannotOpenUnsafeExistingSubdirectory()
+        {
+            var provider = MakeRestricted();
+            // Make the unsafe directory from outside the restricted API.
+            Directory.CreateDirectory(Path.Combine(provider.RootDir, "package.app", "sub"));
+            Assert.That(() => provider.OpenSubdirectory(new ResPath("/package.app")),
+                Throws.InstanceOf<ArgumentException>());
+            Assert.That(() => provider.OpenSubdirectory(new ResPath("/package.app/sub")),
+                Throws.InstanceOf<ArgumentException>());
+
+            provider.CreateDir(new ResPath("/safe"));
+            var sub = provider.OpenSubdirectory(new ResPath("/safe"));
+            sub.WriteAllText(new ResPath("/allowed.txt"), "okay");
+            Assert.That(provider.ReadAllText(new ResPath("/safe/allowed.txt")), Is.EqualTo("okay"));
+        }
+
+        [Test]
+        public void TestProtectedFileCannotBecomeDirectory()
+        {
+            var provider = MakeRestricted(new ResPath("/client_config.toml"), new ResPath("/soundfonts/"));
+            Assert.That(() => provider.CreateDir(new ResPath("/client_config.toml")), Throws.InstanceOf<ArgumentException>());
+            Assert.That(() => provider.CreateDir(new ResPath("/CLIENT_CONFIG.toml/")), Throws.InstanceOf<ArgumentException>());
+            Assert.That(provider.Exists(new ResPath("/client_config.toml")), Is.False);
+            Assert.That(() => provider.CreateDir(new ResPath("/soundfonts")), Throws.Nothing);
+            Assert.That(provider.IsDir(new ResPath("/soundfonts")), Is.True);
+            Assert.That(() => provider.CreateDir(new ResPath("/soundfonts/sub")), Throws.InstanceOf<ArgumentException>());
+        }
+
+        [Test]
         public void TestUnrestrictedNamesAllowed()
         {
             Assert.That(() => _dirProvider.WriteAllText(new ResPath("/foo.exe"), "foo"), Throws.Nothing);
@@ -105,7 +141,7 @@ namespace Robust.Shared.Tests.Resources
         [Test]
         public void TestProtectedPaths()
         {
-            var provider = MakeRestricted(new ResPath("/protected.toml"), new ResPath("/dir"));
+            var provider = MakeRestricted(new ResPath("/protected.toml"), new ResPath("/dir/"));
             File.WriteAllText(Path.Combine(provider.RootDir, "protected.toml"), "foo");
 
             // Needs to be possible for engine code.
@@ -134,7 +170,7 @@ namespace Robust.Shared.Tests.Resources
         [TestCase("/")]
         public void TestProtectedPathsNotRemovable(string path)
         {
-            var provider = MakeRestricted(new ResPath("/protected.toml"), new ResPath("/dir"));
+            var provider = MakeRestricted(new ResPath("/protected.toml"), new ResPath("/dir/"));
             var file = Path.Combine(provider.RootDir, "protected.toml");
             var dirFile = Path.Combine(provider.RootDir, "dir", "foo.txt");
             File.WriteAllText(file, "foo");

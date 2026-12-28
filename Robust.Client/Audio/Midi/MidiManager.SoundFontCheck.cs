@@ -34,8 +34,11 @@ internal sealed partial class MidiManager
     /// <remarks>
     ///     This has to read the file the same way as Fluidsynth, which does not pad chunks.
     /// </remarks>
-    internal static bool IsSafeSoundfont(ReadOnlySpan<byte> data)
+    internal static bool IsSafeSoundfont(ReadOnlySpan<byte> data) => IsSafeSoundfont(data, out _);
+
+    private static bool IsSafeSoundfont(ReadOnlySpan<byte> data, out bool compressedUnsupported)
     {
+        compressedUnsupported = false;
         if (!TryReadChunk(ref data, "RIFF", out var riff)
             || !data.IsEmpty
             || !TryReadId(ref riff, "sfbk")
@@ -58,7 +61,7 @@ internal sealed partial class MidiManager
             var safe = id switch
             {
                 "pmod" or "imod" => AreModulatorsSafe(section, size),
-                "shdr" => AreSamplesSafe(section, size, samples.Length / 2),
+                "shdr" => AreSamplesSafe(section, size, samples.Length / 2, out compressedUnsupported),
                 _ => true,
             };
 
@@ -81,8 +84,9 @@ internal sealed partial class MidiManager
         return true;
     }
 
-    private static bool AreSamplesSafe(ReadOnlySpan<byte> section, int size, int sampleCount)
+    private static bool AreSamplesSafe(ReadOnlySpan<byte> section, int size, int sampleCount, out bool compressedUnsupported)
     {
+        compressedUnsupported = false;
         // The last record is a terminator.
         for (; section.Length > size; section = section[size..])
         {
@@ -90,7 +94,15 @@ internal sealed partial class MidiManager
             if ((type & SampleTypeRom) != 0)
                 continue;
 
-            if ((type & SampleTypeVorbis) != 0 || BinaryPrimitives.ReadUInt32LittleEndian(section[24..]) > sampleCount)
+            // The currently shipped native cannot safely consume compressed samples from untrusted content.
+            // A version tag alone does not make compressed SF3 data safe: keep the guard until the native fix.
+            if ((type & SampleTypeVorbis) != 0)
+            {
+                compressedUnsupported = true;
+                return false;
+            }
+
+            if (BinaryPrimitives.ReadUInt32LittleEndian(section[24..]) > sampleCount)
                 return false;
         }
 

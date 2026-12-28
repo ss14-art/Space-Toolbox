@@ -399,7 +399,8 @@ namespace Robust.Client.UserInterface
 
             bool IsLayer(Control? layer)
             {
-                return layer != null && (layer == StateRoot || layer == ScreenRoot || layer == WindowRoot);
+                return layer != null && (layer == StateRoot || layer == ScreenRoot || layer == WindowRoot
+                    || (layer.Parent is WindowRoot root && root.IsPopupLayer(layer)));
             }
         }
 
