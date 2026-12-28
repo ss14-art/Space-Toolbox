@@ -79,6 +79,9 @@ namespace Robust.Shared.Serialization
             }
         }
 
+        // Only the server opts in to stricter input validation. Both roles use the same writer and type map.
+        protected virtual bool ValidateBitArrayBackingLength => false;
+
         public void Initialize()
         {
             if (_initialized)
@@ -118,7 +121,7 @@ namespace Robust.Shared.Serialization
                 {
                     MappedStringSerializer.TypeSerializer,
                     new NetMathSerializer(),
-                    new NetBitArraySerializer(),
+                    new NetBitArraySerializer(ValidateBitArrayBackingLength),
                     new NetComponentDeltaStateSerializer(),
                     new NetFormattedStringSerializer(),
                     new NetUnsafeFloatSerializer(),

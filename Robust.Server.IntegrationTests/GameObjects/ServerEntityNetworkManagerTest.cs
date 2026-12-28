@@ -2,11 +2,13 @@ using Moq;
 using NUnit.Framework;
 using Robust.Client.GameStates;
 using Robust.Server.GameObjects;
+using Robust.Shared.Enums;
 using Robust.Shared.GameObjects;
 using Robust.Shared.Input;
 using Robust.Shared.Map;
 using Robust.Shared.Network;
 using Robust.Shared.Network.Messages;
+using Robust.Shared.Player;
 using Robust.Shared.Timing;
 using Robust.Shared.Utility;
 
@@ -14,6 +16,43 @@ namespace Robust.Server.IntegrationTests.GameObjects
 {
     internal sealed class ServerEntityNetworkManagerTest
     {
+        [Test]
+        [TestCase(SessionStatus.Connecting, true, true, false)]
+        [TestCase(SessionStatus.Zombie, true, true, false)]
+        [TestCase(SessionStatus.Disconnected, true, true, false)]
+        [TestCase(SessionStatus.Connected, false, true, false)]
+        [TestCase(SessionStatus.Connected, true, false, false)]
+        [TestCase(SessionStatus.Connected, true, true, true)]
+        [TestCase(SessionStatus.InGame, true, true, true)]
+        public void OnlyCurrentActiveSessionCanSendEntityMessages(SessionStatus status, bool connected,
+            bool currentChannel, bool expected)
+        {
+            var channel = new Mock<INetChannel>();
+            channel.SetupGet(c => c.IsConnected).Returns(connected);
+            var session = new Mock<ICommonSession>();
+            session.SetupGet(s => s.Status).Returns(status);
+            session.SetupGet(s => s.Channel).Returns(currentChannel ? channel.Object : new Mock<INetChannel>().Object);
+            ICommonSession? resolved = session.Object;
+            var players = new Mock<ISharedPlayerManager>();
+            players.Setup(p => p.TryGetSessionByChannel(channel.Object, out resolved)).Returns(true);
+
+            var valid = ServerEntityManager.TryGetActiveSession(players.Object, channel.Object, out var actual);
+            Assert.That(valid, Is.EqualTo(expected));
+            if (expected)
+                Assert.That(actual, Is.SameAs(resolved));
+        }
+
+        [Test]
+        public void MissingSessionCannotSendEntityMessages()
+        {
+            var channel = new Mock<INetChannel>();
+            channel.SetupGet(c => c.IsConnected).Returns(true);
+            ICommonSession? resolved = null;
+            var players = new Mock<ISharedPlayerManager>();
+            players.Setup(p => p.TryGetSessionByChannel(channel.Object, out resolved)).Returns(false);
+            Assert.That(ServerEntityManager.TryGetActiveSession(players.Object, channel.Object, out _), Is.False);
+        }
+
         [Test]
         public void TestMessageSort()
         {

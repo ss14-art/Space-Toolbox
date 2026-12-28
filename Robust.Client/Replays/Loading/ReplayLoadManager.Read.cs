@@ -21,12 +21,24 @@ public sealed partial class ReplayLoadManager
 {
     public async Task<ReplayData> LoadReplayAsync(IReplayFileReader fileReader, LoadReplayCallback callback)
     {
+        bool? previousPause = null;
         try
         {
+            if (_client.RunLevel == ClientRunLevel.Initialize)
+                _client.StartSinglePlayer();
+            else if (_client.RunLevel != ClientRunLevel.SinglePlayerGame)
+                throw new Exception($"Invalid runlevel: {_client.RunLevel}.");
+
+            previousPause = _timing.Paused;
+            _timing.Paused = true;
             return await LoadReplayCoreAsync(fileReader, callback);
         }
         catch
         {
+            // Only undo the pause if loading actually changed timing.
+            if (previousPause is { } paused)
+                _timing.Paused = paused;
+
             // Playback never took ownership. Release the reader, including zip file handles.
             fileReader.Dispose();
             throw;
@@ -38,13 +50,6 @@ public sealed partial class ReplayLoadManager
         // NOTE: fileReader is NOT disposed here. Ownership is transferred to the BufferedReplayDataProvider
         // below, which keeps reading data blocks lazily during playback and disposes the reader when the
         // replay is unloaded (ReplayPlaybackManager.StopReplay -> ReplayData.Dispose).
-
-        if (_client.RunLevel == ClientRunLevel.Initialize)
-            _client.StartSinglePlayer();
-        else if (_client.RunLevel != ClientRunLevel.SinglePlayerGame)
-            throw new Exception($"Invalid runlevel: {_client.RunLevel}.");
-
-        _timing.Paused = true;
 
         var metaData = LoadMetadata(fileReader);
 

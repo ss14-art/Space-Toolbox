@@ -75,6 +75,9 @@ public interface IReplayLoadManager
     /// Event that can be used to override the default replay loading behaviour.
     /// </summary>
     /// <remarks>
+    /// Only one handler may own the reader. If multiple handlers are registered when loading starts,
+    /// none is called and the loader disposes the reader. A handler that throws before returning must
+    /// not retain the reader; after a normal return it is solely responsible for disposal.
     /// E.g., this could be used to make the <see cref="ReplayLoadCommand"/> switch to some loading screen with an async
     /// load job, rather than just hanging the client.
     /// </remarks>

@@ -33,6 +33,11 @@ public sealed partial class ReplayLoadManager
         {
             try
             {
+                // Check the whole snapshot before handing the reader to anyone: one handler could
+                // start an asynchronous job before another handler throws.
+                if (loadOverride.GetInvocationList().Length != 1)
+                    throw new InvalidOperationException("Only one replay load override can own the reader.");
+
                 // The override takes ownership and handles later job failures itself.
                 loadOverride.Invoke(fileReader);
             }

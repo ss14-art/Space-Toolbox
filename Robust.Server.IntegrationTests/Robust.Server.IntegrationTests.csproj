@@ -11,6 +11,8 @@
     <PackageReference Include="JetBrains.Annotations"/>
     <PackageReference Include="Microsoft.NET.Test.Sdk"/>
     <PackageReference Include="Moq" />
+    <PackageReference Include="prometheus-net" /> <!-- Queue gauge regression test. -->
+    <PackageReference Include="SpaceWizards.NetSerializer" /> <!-- PVS snapshot regression test. -->
     <PackageReference Include="Microsoft.Extensions.Primitives" /> <!-- Starlight-edit -->
     <PackageReference Include="NUnit"/>
     <PackageReference Include="NUnit3TestAdapter"/>

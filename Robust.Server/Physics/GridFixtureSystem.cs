@@ -5,9 +5,11 @@ using System.Linq;
 using System.Numerics;
 using Robust.Server.Console;
 using Robust.Server.Physics.Components;
+using Robust.Server.Player;
 using Robust.Shared;
 using Robust.Shared.Collections;
 using Robust.Shared.Configuration;
+using Robust.Shared.Enums;
 using Robust.Shared.GameObjects;
 using Robust.Shared.IoC;
 using Robust.Shared.Log;
@@ -31,6 +33,7 @@ namespace Robust.Server.Physics
         [Dependency] private IConGroupController _conGroup = default!;
         [Dependency] private EntityLookupSystem _lookup = default!;
         [Dependency] private SharedMapSystem _maps = default!;
+        [Dependency] private IPlayerManager _playerManager = default!;
         [Dependency] private SharedPhysicsSystem _physics = default!;
         [Dependency] private SharedTransformSystem _xformSystem = default!;
         [Dependency] private EntityQuery<MapGridComponent> _gridQuery = default!;
@@ -76,6 +79,7 @@ namespace Robust.Server.Physics
             SubscribeNetworkEvent<StopGridNodesMessage>(OnDebugStopRequest);
 
             Subs.CVar(_cfg, CVars.GridSplitting, SetSplitAllowed, true);
+            _playerManager.PlayerStatusChanged += OnPlayerStatusChanged;
         }
 
         private void SetSplitAllowed(bool value)
@@ -121,8 +125,16 @@ namespace Robust.Server.Physics
 
         public override void Shutdown()
         {
+            _playerManager.PlayerStatusChanged -= OnPlayerStatusChanged;
             base.Shutdown();
             _subscribedSessions.Clear();
+        }
+
+        // Forge-Station/RobustToolbox 4dedf810b (HacksLua, MIT): don't retain or send debug data to old sessions.
+        private void OnPlayerStatusChanged(object? sender, SessionStatusEventArgs args)
+        {
+            if (args.NewStatus == SessionStatus.Disconnected)
+                RemoveDebugSubscriber(args.Session);
         }
 
         /// <summary>

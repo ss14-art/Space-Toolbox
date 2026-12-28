@@ -135,6 +135,19 @@ namespace Robust.Shared.ContentPack
             if (fileMode != FileMode.Open || canWrite)
                 _protectedPaths.CheckNotProtected(path, GetFullPath(path));
 
+            // Validate before the mode switch: opening a virtual file can create or truncate it.
+            if (access is not (FileAccess.Read or FileAccess.Write or FileAccess.ReadWrite))
+                throw new ArgumentOutOfRangeException(nameof(access), access, null);
+
+            if ((share & ~(FileShare.ReadWrite | FileShare.Delete | FileShare.Inheritable)) != 0)
+                throw new ArgumentOutOfRangeException(nameof(share), share, null);
+
+            if (fileMode == FileMode.Append && access != FileAccess.Write)
+                throw new ArgumentException("Append requires write-only access.", nameof(access));
+
+            if (!canWrite && fileMode is FileMode.CreateNew or FileMode.Create or FileMode.Truncate)
+                throw new ArgumentException($"{fileMode} requires write access.", nameof(access));
+
             var parentPath = path.Directory;
             if (!TryGetNodeAt(parentPath, out var parent) || !(parent is DirectoryNode parentDir))
             {

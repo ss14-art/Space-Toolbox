@@ -10,6 +10,7 @@ using Robust.Shared.GameStates;
 using Robust.Shared.Network;
 using Robust.Shared.Network.Messages;
 using Robust.Shared.Player;
+using Robust.Shared.Serialization;
 using Robust.Shared.Timing;
 using Robust.Shared.Utility;
 
@@ -177,6 +178,18 @@ internal sealed class PvsSession(ICommonSession session, ResizableMemoryRegion<P
 
         _stateBuffer.SetLength(0);
         return _stateBuffer;
+    }
+
+    /// <summary>
+    /// Serialize a snapshot into the reusable backing stream and only publish it after success.
+    /// Adapted from Forge-Station/RobustToolbox d40933085 for per-session buffers.
+    /// </summary>
+    internal void SerializeStateBuffer(IRobustSerializer serializer, GameState state)
+    {
+        StateStream = null;
+        var stream = GetStateBuffer();
+        serializer.SerializeDirect(stream, state);
+        StateStream = stream;
     }
 
     /// <summary>

@@ -39,10 +39,9 @@ internal sealed partial class PvsSystem
         // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
         if (data.Session.Channel is not DummyChannel)
         {
-            if (!data.Session.Channel.IsConnected)
+            // Forge-Station/RobustToolbox d40933085: a failed serialization has no snapshot to send or ack.
+            if (stateStream == null || !data.Session.Channel.IsConnected)
                 return;
-
-            DebugTools.AssertNotNull(stateStream);
             using var payload = ZStdPayload.Create(stateStream, ctx, MsgState.CompressionThreshold);
             var msg = new MsgState
             {
