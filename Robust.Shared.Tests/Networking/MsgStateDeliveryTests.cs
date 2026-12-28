@@ -14,7 +14,7 @@ public sealed class MsgStateDeliveryTests
     public void ReliabilityUsesActualEncodedSize(int length)
     {
         var bytes = new byte[length];
-        new Random(42).NextBytes(bytes);
+        new System.Random(42).NextBytes(bytes);
         using var stream = new MemoryStream();
         stream.Write(bytes);
         using var context = new ZStdCompressionContext();
