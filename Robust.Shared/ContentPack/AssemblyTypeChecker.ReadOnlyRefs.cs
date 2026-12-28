@@ -301,7 +301,10 @@ namespace Robust.Shared.ContentPack
                 var type = reader.GetTypeDefinition(method.GetDeclaringType());
                 var name = reader.GetString(method.Name);
 
-                var annotatedReadOnly = name != ".ctor" && IsValueType(reader, type)
+                // Init accessors on readonly records receive an initialization-time writable
+                // receiver. Never mark them safe to call with an already readonly receiver.
+                var annotatedReadOnly = name != ".ctor" && !IsInitOnlyAccessor(signature.ReturnType)
+                                        && IsValueType(reader, type)
                                         && (HasReadOnlyAttribute(reader, method.GetCustomAttributes())
                                             || HasReadOnlyAttribute(reader, type.GetCustomAttributes()));
                 var rootNonVirtual = IsObjectType(reader, type) && (method.Attributes & MethodAttributes.Virtual) == 0;
@@ -322,15 +325,123 @@ namespace Robust.Shared.ContentPack
                 };
             }
 
+            private static bool IsInitOnlyAccessor(MType returnType)
+            {
+                return returnType is MTypeModified modifier
+                       && ((modifier.Required && modifier.ModifierType is
+                               MTypeReferenced { Namespace: "System.Runtime.CompilerServices", Name: "IsExternalInit" }
+                               or MTypeDefined { Namespace: "System.Runtime.CompilerServices", Name: "IsExternalInit" })
+                           || IsInitOnlyAccessor(modifier.UnmodifiedType));
+            }
+
             private static bool IsValueType(MetadataReader reader, TypeDefinition type)
             {
-                if (type.BaseType.Kind != HandleKind.TypeReference)
+                // In CoreLib itself ValueType/Enum are definitions rather than references.
+                // DateTime and Nullable<T> have readonly members in that assembly.
+                return type.BaseType.Kind switch
+                {
+                    HandleKind.TypeReference => IsValueTypeBase(
+                        reader.GetTypeReference((TypeReferenceHandle) type.BaseType).Namespace,
+                        reader.GetTypeReference((TypeReferenceHandle) type.BaseType).Name),
+                    HandleKind.TypeDefinition when !type.BaseType.IsNil => IsValueTypeBase(
+                        reader.GetTypeDefinition((TypeDefinitionHandle) type.BaseType).Namespace,
+                        reader.GetTypeDefinition((TypeDefinitionHandle) type.BaseType).Name),
+                    _ => false
+                };
+
+                bool IsValueTypeBase(StringHandle ns, StringHandle name) =>
+                    reader.StringComparer.Equals(ns, "System")
+                    && (reader.StringComparer.Equals(name, "ValueType") || reader.StringComparer.Equals(name, "Enum"));
+            }
+
+            /// <summary>
+            /// Prove a constrained callvirt to a root virtual method resolves to a readonly
+            /// override on a concrete value type. Generic constraints and unresolved or
+            /// explicitly redirected slots are not sufficient proof.
+            /// </summary>
+            public bool IsReadOnlyConstrainedCall(EntityHandle methodHandle, EntityHandle constraint)
+            {
+                if (constraint.IsNil || !_members.TryGetValue(methodHandle, out var member)
+                                     || member is not MMemberRefMethod method
+                                     || method.Name is not ("ToString" or "GetHashCode" or "Equals")
+                                     || !TryFindDefinition(methodHandle, method, out var declaringReader, out var declaration))
                     return false;
 
-                var baseType = reader.GetTypeReference((TypeReferenceHandle) type.BaseType);
-                return reader.StringComparer.Equals(baseType.Namespace, "System")
-                       && (reader.StringComparer.Equals(baseType.Name, "ValueType")
-                           || reader.StringComparer.Equals(baseType.Name, "Enum"));
+                var rootMethod = declaringReader.GetMethodDefinition(declaration);
+                if ((rootMethod.Attributes & MethodAttributes.Virtual) == 0
+                    || !IsObjectType(declaringReader, declaringReader.GetTypeDefinition(rootMethod.GetDeclaringType())))
+                    return false;
+
+                MetadataReader receiverReader;
+                TypeDefinitionHandle receiverType;
+                if (TryGetContentTypeDef(_reader, constraint, out receiverType))
+                {
+                    receiverReader = _reader;
+                }
+                else
+                {
+                    var receiver = constraint.Kind switch
+                    {
+                        HandleKind.TypeReference => ParseTypeReference(_reader, (TypeReferenceHandle) constraint),
+                        HandleKind.TypeSpecification => _reader.GetTypeSpecification((TypeSpecificationHandle) constraint)
+                            .DecodeSignature(new TypeProvider(), 0),
+                        _ => null
+                    };
+                    if (receiver is MTypeGeneric generic)
+                        receiver = generic.GenericType;
+
+                    if (receiver is not MTypeReferenced referenced
+                        || !_resolver.TryResolve(referenced, out receiverReader, out receiverType))
+                        return false;
+                }
+
+                var type = receiverReader.GetTypeDefinition(receiverType);
+                if (!IsValueType(receiverReader, type)
+                    || !TryFindDeclaredMethod(receiverReader, receiverType, method, out var implementation))
+                    return false;
+
+                // MethodImpl can explicitly redirect the root slot to a different body, including
+                // one with a different name. Do not rely on an implicit override if such a
+                // declaration could match this slot. Unrelated interface methods are harmless.
+                foreach (var implHandle in type.GetMethodImplementations())
+                {
+                    var impl = receiverReader.GetMethodImplementation(implHandle);
+                    string name;
+                    MethodSignature<MType> signature;
+                    switch (impl.MethodDeclaration.Kind)
+                    {
+                        case HandleKind.MemberReference:
+                            var reference = receiverReader.GetMemberReference((MemberReferenceHandle) impl.MethodDeclaration);
+                            if (reference.GetKind() != MemberReferenceKind.Method)
+                                return false;
+                            name = receiverReader.GetString(reference.Name);
+                            if (name != method.Name)
+                                continue;
+                            signature = reference.DecodeMethodSignature(new TypeProvider(), 0);
+                            break;
+                        case HandleKind.MethodDefinition:
+                            var definition = receiverReader.GetMethodDefinition((MethodDefinitionHandle) impl.MethodDeclaration);
+                            name = receiverReader.GetString(definition.Name);
+                            if (name != method.Name)
+                                continue;
+                            signature = definition.DecodeSignature(new TypeProvider(), 0);
+                            break;
+                        default:
+                            return false;
+                    }
+
+                    if (signature.GenericParameterCount == method.GenericParameterCount
+                        && CanonType(signature.ReturnType) == CanonType(method.ReturnType)
+                        && signature.ParameterTypes.Select(CanonType).SequenceEqual(method.ParameterTypes.Select(CanonType)))
+                        return false;
+                }
+
+                var candidate = receiverReader.GetMethodDefinition(implementation);
+                // Only an override (ReuseSlot) is dispatched here, not a same-name new slot.
+                if ((candidate.Attributes & (MethodAttributes.Virtual | MethodAttributes.NewSlot)) != MethodAttributes.Virtual)
+                    return false;
+
+                return FromDefinition(receiverReader, implementation).ReadOnlyThis;
             }
 
             private static bool IsObjectType(MetadataReader reader, TypeDefinition type)
@@ -521,7 +632,10 @@ namespace Robust.Shared.ContentPack
                 for (var i = _indices[offset]; i < _instructions.Count; i++)
                 {
                     var (_, next, instruction) = _instructions[i];
-                    RunInstruction(instruction);
+                    var constraint = i > 0 && _instructions[i - 1].Instruction.OpCode == ILOpCode.Constrained
+                        ? GetHandle(_instructions[i - 1].Instruction)
+                        : default;
+                    RunInstruction(instruction, constraint);
 
                     if (_error != null)
                         return;
@@ -558,7 +672,7 @@ namespace Robust.Shared.ContentPack
                 }
             }
 
-            private void RunInstruction(ILInstruction instruction)
+            private void RunInstruction(ILInstruction instruction, EntityHandle constraint)
             {
                 var opCode = instruction.OpCode;
 
@@ -631,7 +745,7 @@ namespace Robust.Shared.ContentPack
                     case ILOpCode.Call:
                     case ILOpCode.Callvirt:
                     case ILOpCode.Newobj:
-                        RunCall(opCode, GetMethod(instruction));
+                        RunCall(opCode, GetMethod(instruction), GetHandle(instruction), constraint);
                         return;
 
                     case ILOpCode.Ret:
@@ -665,7 +779,7 @@ namespace Robust.Shared.ContentPack
                     Push(_sharedVars?[index] ?? _slots[index]);
             }
 
-            private void RunCall(ILOpCode opCode, ReadOnlyRefMethod method)
+            private void RunCall(ILOpCode opCode, ReadOnlyRefMethod method, EntityHandle methodHandle, EntityHandle constraint)
             {
                 for (var i = method.ByRefParameters.Length - 1; i >= 0; i--)
                 {
@@ -679,7 +793,8 @@ namespace Robust.Shared.ContentPack
                     return;
                 }
 
-                if (method.HasThis && Pop() && !method.ReadOnlyThis)
+                if (method.HasThis && Pop() && !method.ReadOnlyThis
+                    && !(opCode == ILOpCode.Callvirt && _context.IsReadOnlyConstrainedCall(methodHandle, constraint)))
                     _error = $"Calling {method.Name} on a readonly reference is not allowed";
 
                 if (!method.ReturnsVoid)

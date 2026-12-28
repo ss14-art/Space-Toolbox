@@ -279,7 +279,7 @@ internal sealed class AssemblyTypeCheckerEscapesTest
     }
 
     [Test]
-    public void VirtualObjectMethodOnReadonlyReceiverRejected()
+    public void VirtualObjectMethodOnProvenReadonlyReceiverAllowed()
     {
         var asm = new TestAssembly();
         asm.AddType("Content.Test", "Caller");
@@ -308,7 +308,90 @@ internal sealed class AssemblyTypeCheckerEscapesTest
             code.OpCode(ILOpCode.Ret);
         });
 
-        AssertBlocked(asm, "on a readonly reference is not allowed");
+        AssertAllowed(asm);
+    }
+
+    [TestCase(false, false, false)]
+    [TestCase(true, true, false)]
+    [TestCase(true, false, true)]
+    [TestCase(true, false, false)]
+    public void OwnConstrainedReceiverOverrideChecked(bool annotated, bool newSlot, bool writes)
+    {
+        var asm = new TestAssembly();
+        asm.AddOwnConstrainedReceiverCall(annotated, newSlot, writes);
+        if (!annotated || newSlot)
+            AssertBlocked(asm, "on a readonly reference is not allowed");
+        else if (writes)
+            AssertBlocked(asm, "Writing to a readonly reference is not allowed");
+        else
+            AssertAllowed(asm);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void InitAccessorRequiresWritableReceiver(bool callerReadonly)
+    {
+        var asm = new TestAssembly();
+        asm.AddInitReceiverCall(callerReadonly);
+        if (callerReadonly)
+            AssertBlocked(asm, "on a readonly reference is not allowed");
+        else
+            AssertAllowed(asm);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void CoreLibValueTypeReadonlyGetterAllowed(bool nullable)
+    {
+        var asm = new TestAssembly();
+        asm.AddType("Content.Test", "Caller");
+
+        EntityHandle type;
+        if (nullable)
+        {
+            var nullableType = asm.AddTypeRef(asm.Runtime, "System", "Nullable`1");
+            var spec = new BlobBuilder();
+            new BlobEncoder(spec).TypeSpecificationSignature().GenericInstantiation(nullableType, 1, true)
+                .AddArgument().Int32();
+            type = asm.Metadata.AddTypeSpecification(asm.Metadata.GetOrAddBlob(spec));
+        }
+        else
+            type = asm.AddTypeRef(asm.Runtime, "System", "DateTime");
+
+        var getterSig = new BlobBuilder();
+        new BlobEncoder(getterSig).MethodSignature(isInstanceMethod: true).Parameters(0, r =>
+        {
+            if (nullable)
+                r.Type().Boolean();
+            else
+                r.Type().Int64();
+        }, _ => { });
+        var getter = asm.Metadata.AddMemberReference(type,
+            asm.Metadata.GetOrAddString(nullable ? "get_HasValue" : "get_Ticks"),
+            asm.Metadata.GetOrAddBlob(getterSig));
+
+        var inAttr = asm.AddTypeRef(asm.Runtime, "System.Runtime.InteropServices", "InAttribute");
+        var callerSig = new BlobBuilder();
+        new BlobEncoder(callerSig).MethodSignature().Parameters(1, r => r.Void(), p =>
+        {
+            var param = p.AddParameter();
+            param.CustomModifiers().AddModifier(inAttr, false);
+            var paramType = param.Type(isByRef: true);
+            if (nullable)
+                paramType.GenericInstantiation(asm.AddTypeRef(asm.Runtime, "System", "Nullable`1"), 1, true)
+                    .AddArgument().Int32();
+            else
+                paramType.Type(type, true);
+        });
+        asm.AddMethod("Caller", callerSig, code =>
+        {
+            code.LoadArgument(0);
+            code.Call(getter);
+            code.OpCode(ILOpCode.Pop);
+            code.OpCode(ILOpCode.Ret);
+        });
+
+        AssertAllowed(asm);
     }
 
     [TestCase(false, false)]
@@ -479,19 +562,110 @@ internal sealed class AssemblyTypeCheckerEscapesTest
         }
 
         public MethodDefinitionHandle AddMethod(string name, BlobBuilder signature, Action<InstructionEncoder> body,
-            StandaloneSignatureHandle locals = default, bool instance = false)
+            StandaloneSignatureHandle locals = default, bool instance = false, MethodAttributes additionalAttributes = 0)
         {
             var code = new InstructionEncoder(new BlobBuilder());
             body(code);
             // A previous tiny method body may leave the stream unaligned. A new encoder
             // requires four-byte alignment even when this method itself uses a tiny header.
             _il.Align(4);
-            return Metadata.AddMethodDefinition(instance ? MethodAttributes.Public : MethodAttributes.Public | MethodAttributes.Static,
+            return Metadata.AddMethodDefinition((instance ? MethodAttributes.Public : MethodAttributes.Public | MethodAttributes.Static) | additionalAttributes,
                 MethodImplAttributes.IL,
                 Metadata.GetOrAddString(name),
                 Metadata.GetOrAddBlob(signature),
                 new MethodBodyStreamEncoder(_il).AddMethodBody(code, localVariablesSignature: locals),
                 default);
+        }
+
+        private void AddReadOnlyAttribute(EntityHandle target)
+        {
+            var attribute = AddTypeRef(Runtime, "System.Runtime.CompilerServices", "IsReadOnlyAttribute");
+            var constructorSig = new BlobBuilder();
+            new BlobEncoder(constructorSig).MethodSignature(isInstanceMethod: true).Parameters(0, r => r.Void(), _ => { });
+            var constructor = Metadata.AddMemberReference(attribute, Metadata.GetOrAddString(".ctor"),
+                Metadata.GetOrAddBlob(constructorSig));
+            Metadata.AddCustomAttribute(target, constructor, Metadata.GetOrAddBlob(new byte[] { 1, 0, 0, 0 }));
+        }
+
+        public void AddOwnConstrainedReceiverCall(bool annotated, bool newSlot, bool writes)
+        {
+            var valueType = AddTypeRef(Runtime, "System", "ValueType");
+            var holder = AddType("Content.Test", "Holder", valueType);
+            var targetSignature = new BlobBuilder();
+            new BlobEncoder(targetSignature).MethodSignature(isInstanceMethod: true).Parameters(0,
+                r => r.Type().String(), _ => { });
+            var target = AddMethod("ToString", targetSignature, code =>
+            {
+                if (writes)
+                {
+                    code.LoadArgument(0);
+                    code.OpCode(ILOpCode.Initobj);
+                    code.Token(holder);
+                }
+                code.LoadString(Metadata.GetOrAddUserString("value"));
+                code.OpCode(ILOpCode.Ret);
+            }, instance: true, additionalAttributes: MethodAttributes.Virtual | MethodAttributes.Final
+                                                     | (newSlot ? MethodAttributes.NewSlot : 0));
+            if (annotated)
+                AddReadOnlyAttribute(target);
+
+            var root = Metadata.AddMemberReference(_object, Metadata.GetOrAddString("ToString"),
+                Metadata.GetOrAddBlob(targetSignature));
+            var inAttr = AddTypeRef(Runtime, "System.Runtime.InteropServices", "InAttribute");
+            var callerSig = new BlobBuilder();
+            new BlobEncoder(callerSig).MethodSignature().Parameters(1, r => r.Void(), p =>
+            {
+                var param = p.AddParameter();
+                param.CustomModifiers().AddModifier(inAttr, false);
+                param.Type(isByRef: true).Type(holder, true);
+            });
+            AddMethod("Caller", callerSig, code =>
+            {
+                code.LoadArgument(0);
+                code.OpCode(ILOpCode.Constrained);
+                code.Token(holder);
+                code.OpCode(ILOpCode.Callvirt);
+                code.Token(root);
+                code.OpCode(ILOpCode.Pop);
+                code.OpCode(ILOpCode.Ret);
+            });
+        }
+
+        public void AddInitReceiverCall(bool callerReadonly)
+        {
+            var valueType = AddTypeRef(Runtime, "System", "ValueType");
+            var holder = AddType("Content.Test", "Holder", valueType);
+            AddReadOnlyAttribute(holder);
+            var initAttr = AddTypeRef(Runtime, "System.Runtime.CompilerServices", "IsExternalInit");
+            var targetSignature = new BlobBuilder();
+            new BlobEncoder(targetSignature).MethodSignature(isInstanceMethod: true).Parameters(0, r =>
+            {
+                r.CustomModifiers().AddModifier(initAttr, false);
+                r.Void();
+            }, _ => { });
+            var target = AddMethod("set_Value", targetSignature, code =>
+            {
+                code.LoadArgument(0);
+                code.OpCode(ILOpCode.Initobj);
+                code.Token(holder);
+                code.OpCode(ILOpCode.Ret);
+            }, instance: true);
+
+            var inAttr = AddTypeRef(Runtime, "System.Runtime.InteropServices", "InAttribute");
+            var callerSig = new BlobBuilder();
+            new BlobEncoder(callerSig).MethodSignature().Parameters(1, r => r.Void(), p =>
+            {
+                var param = p.AddParameter();
+                if (callerReadonly)
+                    param.CustomModifiers().AddModifier(inAttr, false);
+                param.Type(isByRef: true).Type(holder, true);
+            });
+            AddMethod("Caller", callerSig, code =>
+            {
+                code.LoadArgument(0);
+                code.Call(target);
+                code.OpCode(ILOpCode.Ret);
+            });
         }
 
         public void AddOwnReadonlyReceiverCall(bool annotated, bool writes)
@@ -513,14 +687,7 @@ internal sealed class AssemblyTypeCheckerEscapesTest
             }, instance: true);
 
             if (annotated)
-            {
-                var attribute = AddTypeRef(Runtime, "System.Runtime.CompilerServices", "IsReadOnlyAttribute");
-                var constructorSig = new BlobBuilder();
-                new BlobEncoder(constructorSig).MethodSignature(isInstanceMethod: true).Parameters(0, r => r.Void(), _ => { });
-                var constructor = Metadata.AddMemberReference(attribute, Metadata.GetOrAddString(".ctor"),
-                    Metadata.GetOrAddBlob(constructorSig));
-                Metadata.AddCustomAttribute(target, constructor, Metadata.GetOrAddBlob(new byte[] { 1, 0, 0, 0 }));
-            }
+                AddReadOnlyAttribute(target);
 
             var inAttr = AddTypeRef(Runtime, "System.Runtime.InteropServices", "InAttribute");
             var callerSig = new BlobBuilder();
