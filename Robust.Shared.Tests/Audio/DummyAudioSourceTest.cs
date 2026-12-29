@@ -19,6 +19,34 @@ public sealed class DummyAudioSourceTest
         Assert.That(source.FinalGain, Is.EqualTo(0.005f).Within(1e-6f));
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public void NaNGainAndVolumeAreMuted(bool setVolume)
+    {
+        var source = new DummyAudioSource { Gain = 1f, ClientGain = 0.5f };
+        if (setVolume)
+            source.Volume = float.NaN;
+        else
+            source.Gain = float.NaN;
+
+        Assert.That(source.Gain, Is.Zero);
+        Assert.That(source.FinalGain, Is.Zero);
+
+        source.Volume = 0f;
+        Assert.That(source.FinalGain, Is.EqualTo(0.5f));
+    }
+
+    [Test]
+    public void NaNClientGainIsMuted()
+    {
+        var source = new DummyAudioSource { Volume = 0f, ClientGain = float.NaN };
+        Assert.That(source.ClientGain, Is.Zero);
+        Assert.That(source.FinalGain, Is.Zero);
+
+        source.ClientGain = 0.5f;
+        Assert.That(source.FinalGain, Is.EqualTo(0.5f));
+    }
+
     [TestCase(0f)]
     [TestCase(1f)]
     [TestCase(10f)]

@@ -63,10 +63,22 @@ internal partial class DummyAudioSource : IAudioSource
     }
 
     /// <inheritdoc />
-    public float Gain { get; set; }
+    public float Gain
+    {
+        get => _gain;
+        set => _gain = float.IsNaN(value) ? 0f : value;
+    }
+
+    private float _gain;
 
     /// <inheritdoc />
-    public float ClientGain { get; set; } = 1f;
+    public float ClientGain
+    {
+        get => _clientGain;
+        set => _clientGain = float.IsNaN(value) ? 0f : value;
+    }
+
+    private float _clientGain = 1f;
 
     /// <inheritdoc />
     // Headless audio does not have an EFX filter; mirror the non-EFX source gain.
