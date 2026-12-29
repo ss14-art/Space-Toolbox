@@ -4,6 +4,8 @@ using Robust.Shared.GameObjects;
 using Robust.Shared.Log;
 using Robust.Shared.Prototypes;
 using Robust.Shared.Serialization.Manager.Attributes;
+using Robust.Shared.Serialization.Markdown.Value;
+using Robust.Shared.Serialization.TypeSerializers.Implementations.Generic;
 using Robust.Shared.Utility;
 using Robust.UnitTesting;
 using Robust.UnitTesting.Server;
@@ -36,6 +38,36 @@ internal sealed partial class PrototypeValidateTest
   id: PrototypeValidateTestInherited
   parent: PrototypeValidateTestValid
 """;
+
+    [Test]
+    public void StrictReloadValidatesAbstractParentInCurrentWorld()
+    {
+        const string parent = "PrototypeValidateWorldLocalParent";
+        const string child = "PrototypeValidateWorldLocalChild";
+        var parentNode = new ValueDataNode(parent);
+
+        // Prime validation in a world that does not contain the upload.
+        var first = RobustServerSimulation.NewSimulation().InitializeInstance();
+        Assert.That(ProtoIdSerializer<EntityPrototype>.Validate(first.Collection, parentNode).Valid, Is.False);
+
+        var second = RobustServerSimulation.NewSimulation().InitializeInstance();
+        var manager = second.Resolve<IPrototypeManagerInternal>();
+        var changed = new Dictionary<Type, HashSet<string>>();
+        manager.LoadString($"""
+            - type: entity
+              id: {parent}
+              abstract: true
+            - type: entity
+              id: {child}
+              parent: {parent}
+            """, overwrite: true, changed: changed);
+        manager.ReloadPrototypesOrThrow(changed);
+
+        Assert.That(manager.HasIndex<EntityPrototype>(parent), Is.False);
+        Assert.That(manager.HasIndex<EntityPrototype>(child), Is.True);
+        Assert.That(ProtoIdSerializer<EntityPrototype>.Validate(second.Collection, parentNode).Valid, Is.True);
+        Assert.That(ProtoIdSerializer<EntityPrototype>.Validate(first.Collection, parentNode).Valid, Is.False);
+    }
 
     /// <summary>
     /// Makes sure prototype validation actually does its job like if required datafields aren't being set.
