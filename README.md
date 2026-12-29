@@ -2,11 +2,10 @@
 
 <img alt="Space-Toolbox" width="520" src="https://raw.githubusercontent.com/space-wizards/asset-dump/3dd3078e49e3a7e06709a6e0fc6e3223d8d44ca2/robust.png">
 
-**Собственный движок для [Open-Space](https://github.com/ss14-art/ss14-core) на базе QuietToolbox и RobustToolbox 299.3.0**
+**Собственный движок для [Open-Space](https://github.com/ss14-art/ss14-core) на базе QuietToolbox и RobustToolbox 300.0.0**
 
 [![GitHub](https://img.shields.io/badge/GitHub-Space--Toolbox-24292f?style=for-the-badge&logo=github&logoColor=white)](https://github.com/ss14-art/Space-Toolbox)
 [![.NET SDK](https://img.shields.io/badge/.NET%20SDK-10-512bd4?style=for-the-badge&logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/download/dotnet/10.0)
-[![Upstream](https://img.shields.io/badge/Upstream-299.3.0-2ea44f?style=for-the-badge&logo=git&logoColor=white)](https://github.com/space-wizards/RobustToolbox)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue?style=for-the-badge)](./LICENSE-AGPLv3.TXT)
 
 [О проекте](#о-проекте) · [Основные изменения](#основные-изменения) · [Сборка и тесты](#сборка-и-тесты) · [Ресурсы](#ресурсы) · [Лицензия](#лицензия)
@@ -17,13 +16,13 @@
 
 ## О проекте
 
-**Space-Toolbox** - форк [QuietToolbox](https://github.com/Trauma-Station/QuietToolbox) и официального [RobustToolbox](https://github.com/space-wizards/RobustToolbox) (`v299.3.0`), подготовленный для игровой сборки [Open-Space](https://github.com/ss14-art/ss14-core).
+**Space-Toolbox** - форк [QuietToolbox](https://github.com/Trauma-Station/QuietToolbox) и официального [RobustToolbox](https://github.com/space-wizards/RobustToolbox), подготовленный для игровой сборки [Open-Space](https://github.com/ss14-art/ss14-core).
 
 Репозиторий представляет собой **движок** (как BYOND для SS13) и не запускается отдельно без контентного репозитория `open-space`.
 
 ## Основные изменения
 
-- **Актуальный upstream (`299.3.0`) + Quiet**: сохранён официальный `Lidgren.Network` с исправлением фрагментации (`5c62ba0f5`), архетипы событий, плотные компоненты и `PlacementSystem`.
+- сохранён официальный `Lidgren.Network` с исправлением фрагментации (`5c62ba0f5`), архетипы событий, плотные компоненты и `PlacementSystem`.
 - **Обратная совместимость с Open-Space**: сохранена поддержка прототипов с опущенным `shape:` и пустым `!type:PhysShapeAabb` в `FixtureShapeSerializer` без потери оптимизации `#7266`.
 - **Физика и производительность**: дельта-репликация скоростей `PhysicsComponent`, пулинг списков островов физики и возврат списков одиночных тел, SIMD `Box2.UnionPerimeter`, ускорение `B2DynamicTree.InsertLeaf`, нулевые накладные расходы `ProfManager` при выключенном профилировщике, кеш фабрики `EntitySessionMessage<T>` и caller-runs в `ParallelManager`.
 - **PVS и репликация**: per-pass кеш снимков `FixturesComponent`, обход собственных чанков малого грида, opt-in переиспользование PVS-состояний между сессиями (`net.pvs_share_states = false` по умолчанию, канареечная проверка `net.pvs_share_states_verify`).
