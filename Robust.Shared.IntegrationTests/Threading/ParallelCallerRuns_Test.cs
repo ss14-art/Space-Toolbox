@@ -62,6 +62,31 @@ internal sealed class ParallelCallerRuns_Test
     }
 
     [Test]
+    public void AdaptiveClaimSizeBoundaries([Values(2, 4, 6, 8, 9, 10, 12, 14, 16, 65)] int cpus)
+    {
+        var target = cpus * 16;
+        // Just above the target must not cut the number of available claims in half.
+        Assert.That(ServerParallelPolicy.ClaimSize(target - 1, cpus), Is.EqualTo(1));
+        Assert.That(ServerParallelPolicy.ClaimSize(target, cpus), Is.EqualTo(1));
+        Assert.That(ServerParallelPolicy.ClaimSize(target + 1, cpus), Is.EqualTo(1));
+        Assert.That(ServerParallelPolicy.ClaimSize(2 * target - 1, cpus), Is.EqualTo(1));
+        Assert.That(ServerParallelPolicy.ClaimSize(2 * target, cpus), Is.EqualTo(2));
+        Assert.That(ServerParallelPolicy.ClaimSize(3 * target - 1, cpus), Is.EqualTo(2));
+        Assert.That(ServerParallelPolicy.ClaimSize(3 * target, cpus), Is.EqualTo(3));
+        Assert.That(ServerParallelPolicy.ClaimSize(16 * target - 1, cpus), Is.EqualTo(15));
+        Assert.That(ServerParallelPolicy.ClaimSize(16 * target, cpus), Is.EqualTo(16));
+        Assert.That(ServerParallelPolicy.ClaimSize(int.MaxValue, cpus), Is.EqualTo(16));
+    }
+
+    [TestCase(1, 1)]
+    [TestCase(145, 145)]
+    [TestCase(int.MaxValue, int.MaxValue)]
+    public void AdaptiveSingleParticipantClaimSize(int batches, int expected)
+    {
+        Assert.That(ServerParallelPolicy.ClaimSize(batches, 1), Is.EqualTo(expected));
+    }
+
+    [Test]
     public void AdaptiveRangeCoverage()
     {
         for (var cpus = 1; cpus <= 16; cpus++)
@@ -72,6 +97,8 @@ internal sealed class ParallelCallerRuns_Test
             Assert.That(stride, Is.InRange(1, batches));
             Assert.That((groups - 1) * stride, Is.LessThan(batches));
             Assert.That(groups * stride, Is.GreaterThanOrEqualTo(batches));
+            if (cpus > 1)
+                Assert.That(groups, Is.GreaterThanOrEqualTo(Math.Min(batches, cpus * 16)));
         }
     }
 

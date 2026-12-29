@@ -23,6 +23,7 @@ internal static class ServerParallelPolicy
         if (participants <= 1)
             return batches;
         var target = (long) participants * 16;
-        return (int) Math.Clamp(((long) batches + target - 1) / target, 1, 16);
+        // Floor the stride so a partial extra group cannot halve the number of available claims.
+        return (int) Math.Clamp((long) batches / target, 1, 16);
     }
 }
