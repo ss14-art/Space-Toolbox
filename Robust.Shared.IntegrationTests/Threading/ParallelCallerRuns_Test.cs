@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using NUnit.Framework;
 using Robust.Shared.Threading;
@@ -13,7 +15,7 @@ namespace Robust.Shared.IntegrationTests.Threading;
 [TestFixture, NonParallelizable, TestOf(typeof(ParallelManager))]
 internal sealed class ParallelCallerRuns_Test
 {
-    private sealed class CountingJob(int amount, int batchSize) : IParallelRobustJob
+    private sealed class CountingJob(int amount, int batchSize, Action? beforeExecute = null) : IParallelRobustJob
     {
         public readonly int[] Runs = new int[amount];
         public readonly int[] Threads = new int[amount];
@@ -21,8 +23,23 @@ internal sealed class ParallelCallerRuns_Test
 
         public void Execute(int index)
         {
+            beforeExecute?.Invoke();
             Interlocked.Increment(ref Runs[index]);
             Threads[index] = Environment.CurrentManagedThreadId;
+        }
+    }
+
+    private sealed class RecordingBulkJob(int amount, int batchSize) : IParallelBulkRobustJob
+    {
+        public readonly int[] Runs = new int[amount];
+        public readonly ConcurrentQueue<(int Start, int End)> Ranges = new();
+        public int BatchSize => batchSize;
+
+        public void ExecuteRange(int startIndex, int endIndex)
+        {
+            Ranges.Enqueue((startIndex, endIndex));
+            for (var index = startIndex; index < endIndex; index++)
+                Interlocked.Increment(ref Runs[index]);
         }
     }
 
@@ -112,11 +129,18 @@ internal sealed class ParallelCallerRuns_Test
         var amount = batches * batchSize - tail;
         var parallel = new ParallelManager();
         parallel.EnableAdaptiveServerMode(cpus);
-        var job = new CountingJob(amount, batchSize);
+        var job = new RecordingBulkJob(amount, batchSize);
 
         parallel.ProcessNow(job, amount);
 
-        Assert.That(job.Runs, Is.All.EqualTo(1));
+        var expectedRanges = Enumerable.Range(0, batches)
+            .Select(i => (Start: i * batchSize, End: Math.Min((i + 1) * batchSize, amount)));
+        Assert.Multiple(() =>
+        {
+            Assert.That(job.Runs, Is.All.EqualTo(1));
+            Assert.That(job.Ranges.ToArray(), Is.EquivalentTo(expectedRanges),
+                "Claiming multiple batches must not merge or alter the original ExecuteRange boundaries.");
+        });
     }
 
     [Test]
@@ -125,10 +149,12 @@ internal sealed class ParallelCallerRuns_Test
         var parallel = new ParallelManager();
         if (adaptive)
             parallel.EnableAdaptiveServerMode(Environment.ProcessorCount);
-        // Not disposed: blockers and the watchdog may still be waiting on it when the test returns.
+        // Not disposed: queued blockers may still run after the test has released them.
         var release = new ManualResetEventSlim();
+        var callerEntered = new ManualResetEventSlim();
         var blockers = Environment.ProcessorCount * 4;
         var started = 0;
+        var watchdogReleased = false;
 
         for (var i = 0; i < blockers; i++)
         {
@@ -139,10 +165,15 @@ internal sealed class ParallelCallerRuns_Test
             }, null);
         }
 
-        // A plain thread lets the pool go if the job never finishes, so a failure doesn't hang the run.
+        // A plain thread releases BOTH gates on timeout so a failure cannot leave workers waiting.
+        // Waiting on release also lets the watchdog exit immediately on the normal path.
         var watchdog = new Thread(() =>
         {
-            Thread.Sleep(TimeSpan.FromSeconds(10));
+            if (release.Wait(TimeSpan.FromSeconds(10)))
+                return;
+
+            Volatile.Write(ref watchdogReleased, true);
+            callerEntered.Set();
             release.Set();
         }) { IsBackground = true };
         watchdog.Start();
@@ -152,8 +183,17 @@ internal sealed class ParallelCallerRuns_Test
             SpinWait.SpinUntil(() => Volatile.Read(ref started) >= Environment.ProcessorCount, TimeSpan.FromSeconds(5));
 
             const int amount = 256;
-            var job = new CountingJob(amount, 4);
             var caller = Environment.CurrentManagedThreadId;
+            // A worker can claim at most one group before blocking on its first index. Both scheduling
+            // policies leave more claim groups than helpers, so at least one group remains for the caller.
+            // Unlike racing the original fast CountingJob, this guarantees caller participation until timeout.
+            var job = new CountingJob(amount, 4, () =>
+            {
+                if (Environment.CurrentManagedThreadId == caller)
+                    callerEntered.Set();
+                else
+                    callerEntered.Wait();
+            });
             var watch = Stopwatch.StartNew();
             parallel.ProcessNow(job, amount);
             watch.Stop();
@@ -163,12 +203,15 @@ internal sealed class ParallelCallerRuns_Test
                 Assert.That(job.Runs, Is.All.EqualTo(1));
                 Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(2)),
                     "the caller waited for a busy pool instead of running its batches");
-                Assert.That(job.Threads, Has.Some.EqualTo(caller), "the caller ran none of its batches");
+                Assert.That(Volatile.Read(ref watchdogReleased), Is.False, "the watchdog had to release the caller gate");
+                Assert.That(job.Threads, Has.Some.EqualTo(caller), "the caller did not run its available group");
             });
         }
         finally
         {
+            callerEntered.Set();
             release.Set();
+            watchdog.Join();
         }
     }
 }
