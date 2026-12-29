@@ -14,6 +14,8 @@ concurrency:
 
 jobs:
   build:
+    permissions:
+      contents: read
     strategy:
       matrix:
         targetOS: [Windows, Linux, MacOS]
@@ -40,6 +42,8 @@ jobs:
         run: dotnet build --no-restore --configuration Release /p:WarningsAsErrors=nullable /p:TargetOS=${{ matrix.targetOS }}
 
   publish-check:
+    permissions:
+      contents: read
     name: Publish check (${{ matrix.rid }})
     strategy:
       fail-fast: false

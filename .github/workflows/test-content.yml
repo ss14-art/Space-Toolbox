@@ -14,6 +14,8 @@ concurrency:
 
 jobs:
   build:
+    permissions:
+      contents: read
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -63,6 +65,8 @@ jobs:
         retention-days: 1
 
   build-release:
+    permissions:
+      contents: read
     needs: build # just to not run it if it fails on debug, doesnt actually need it
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
@@ -77,6 +81,8 @@ jobs:
 
   # Run Content.Tests unit tests separately, nothing depends on them so it's quick (~2 mins total)
   test-unit:
+    permissions:
+      contents: read
     needs: build
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
@@ -102,6 +108,8 @@ jobs:
   # Match ss14-core's build-test-debug.yml partition: each test host retains the
   # content watchdog, while all non-map/non-gamerule tests still run.
   test-main:
+    permissions:
+      contents: read
     needs: build
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
@@ -142,6 +150,8 @@ jobs:
   # Test all the map tests seperately
   # Any test with Category("MapTests") is used
   test-maps:
+    permissions:
+      contents: read
     needs: build
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
@@ -170,6 +180,8 @@ jobs:
   # Test all the gamerule tests seperately
   # Any test with Category("GameRuleTests") is used
   test-gamerules:
+    permissions:
+      contents: read
     needs: build
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
@@ -196,6 +208,8 @@ jobs:
         compression-level: 9
 
   test-map-render:
+    permissions:
+      contents: read
     needs: build
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
@@ -223,6 +237,7 @@ jobs:
       run: dotnet exec bin/Content.MapRenderer/Content.MapRenderer.dll Dev
 
   ci-success:
+    permissions: {}
     name: Build & Test Debug
     needs: [build, build-release, test-unit, test-main, test-maps, test-gamerules, test-map-render]
     runs-on: ubuntu-latest
