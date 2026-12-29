@@ -15,12 +15,41 @@ public sealed partial class ReplayLoadManager
 {
     public event Action<IReplayFileReader>? LoadOverride;
 
-    public async void  LoadAndStartReplay(IReplayFileReader fileReader)
+    public async void LoadAndStartReplay(IReplayFileReader fileReader)
     {
-        if (LoadOverride != null)
-            LoadOverride.Invoke(fileReader);
-        else
-            await LoadAndStartReplayAsync(fileReader);
+        try
+        {
+            await LoadAndStartReplayWithOverrideAsync(fileReader);
+        }
+        catch (Exception e)
+        {
+            _sawmill.Error($"Failed to load replay: {e}");
+        }
+    }
+
+    public async Task LoadAndStartReplayWithOverrideAsync(IReplayFileReader fileReader)
+    {
+        if (LoadOverride is { } loadOverride)
+        {
+            try
+            {
+                // Check the whole snapshot before handing the reader to anyone: one handler could
+                // start an asynchronous job before another handler throws.
+                if (loadOverride.GetInvocationList().Length != 1)
+                    throw new InvalidOperationException("Only one replay load override can own the reader.");
+
+                // The override takes ownership and handles later job failures itself.
+                loadOverride.Invoke(fileReader);
+            }
+            catch
+            {
+                fileReader.Dispose();
+                throw;
+            }
+            return;
+        }
+
+        await LoadAndStartReplayAsync(fileReader);
     }
 
     public async Task LoadAndStartReplayAsync(
@@ -29,7 +58,16 @@ public sealed partial class ReplayLoadManager
     {
         callback ??= (_, _, _, _) => Task.CompletedTask;
         var data = await LoadReplayAsync(fileReader, callback);
-        await StartReplayAsync(data, callback);
+        try
+        {
+            await StartReplayAsync(data, callback);
+        }
+        finally
+        {
+            // Playback owns the provider only once StartReplay publishes it. Dispose on early return or failure.
+            if (!ReferenceEquals(_replayPlayback.Replay, data))
+                data.Dispose();
+        }
     }
 
     public async Task StartReplayAsync(ReplayData data, LoadReplayCallback callback)

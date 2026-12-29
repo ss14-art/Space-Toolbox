@@ -88,5 +88,16 @@ namespace Robust.Client.Graphics
 #endif // TOOLS
 
         void RenderNow(IRenderTarget renderTarget, Action<IRenderHandle> callback);
+
+        bool DebugGroupsEnabled { get; }
+
+        /// <summary>
+        /// Groups all following draws under a name in graphics debuggers such as RenderDoc,
+        /// until <see cref="PopDebugGroup"/> is called. Does nothing if no debugger is attached.
+        /// </summary>
+        void PushDebugGroup(string name);
+
+        /// <summary>Ends the current debug group. Does nothing if no debugger is attached.</summary>
+        void PopDebugGroup();
     }
 }

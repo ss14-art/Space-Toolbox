@@ -40,8 +40,13 @@ internal partial class AudioManager
 
     public void InitializePostWindowing()
     {
+        TryInitializePostWindowing();
+    }
+
+    internal bool TryInitializePostWindowing()
+    {
         _gameThread = Thread.CurrentThread;
-        InitializeAudio();
+        return InitializeAudio();
     }
 
     public void Shutdown()
@@ -53,17 +58,8 @@ internal partial class AudioManager
 
         DisposeAllAudio();
 
-        if (_openALContext != ALContext.Null)
-        {
-            ALC.MakeContextCurrent(ALContext.Null);
-
-            ALC.DestroyContext(_openALContext);
-        }
-
-        if (_openALDevice != IntPtr.Zero)
-        {
-            ALC.CloseDevice(_openALDevice);
-        }
+        CloseAudioDevice();
+        _audioInitialized = false;
     }
 
     /// <inheritdoc/>

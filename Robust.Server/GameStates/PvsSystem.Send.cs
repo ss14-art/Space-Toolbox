@@ -1,6 +1,7 @@
 using System;
 using Prometheus;
 using Robust.Shared.Log;
+using Robust.Shared.Network;
 using Robust.Shared.Network.Messages;
 using Robust.Shared.Player;
 using Robust.Shared.Threading;
@@ -38,16 +39,15 @@ internal sealed partial class PvsSystem
         // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
         if (data.Session.Channel is not DummyChannel)
         {
-            if (!data.Session.Channel.IsConnected)
+            // Forge-Station/RobustToolbox d40933085: a failed serialization has no snapshot to send or ack.
+            if (stateStream == null || !data.Session.Channel.IsConnected)
                 return;
-
-            DebugTools.AssertNotEqual(stateStream, null);
+            using var payload = ZStdPayload.Create(stateStream, ctx, MsgState.CompressionThreshold);
             var msg = new MsgState
             {
-                StateStream = stateStream,
+                Payload = payload,
                 ForceSendReliably = data.ForceSendReliably,
-                ReliableSize = _reliableSize, // Arcane
-                CompressionContext = ctx
+                ReliableSize = _reliableSize // Preserve Space Toolbox snapshot delivery threshold.
             };
 
             _netMan.ServerSendMessage(msg, data.Session.Channel);

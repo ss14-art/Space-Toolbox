@@ -43,15 +43,16 @@ internal sealed class NetSerializerBitArrayTest
         Assert.That(newBitArray, Is.EquivalentTo(bitArray));
     }
 
-    [Test]
-    public void Unset()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Unset(bool validateBackingLength)
     {
         var bitArray = new BitArray(16);
 
         var serializer = new Serializer([typeof(BitArray)],
             new Settings
             {
-                CustomTypeSerializers = [new NetBitArraySerializer()]
+                CustomTypeSerializers = [new NetBitArraySerializer(validateBackingLength)]
             });
 
         var stream = new MemoryStream();
@@ -103,6 +104,65 @@ internal sealed class NetSerializerBitArrayTest
             Assert.That(newObject.Heck, Is.EqualTo(obj.Heck));
             Assert.That(newObject.Wawa, Is.EquivalentTo(obj.Wawa));
         });
+    }
+
+    [Test]
+    public void DefaultReaderKeepsLegacyZeroExtension()
+    {
+        var serializer = new Serializer([typeof(BitArray)],
+            new Settings { CustomTypeSerializers = [new NetBitArraySerializer()] });
+        using var stream = new MemoryStream();
+        serializer.SerializeDirect(stream, 0);
+        serializer.SerializeDirect(stream, new[] { -1 });
+        serializer.SerializeDirect(stream, 33);
+        stream.Position = 0;
+
+        serializer.DeserializeDirect(stream, out BitArray bits);
+        Assert.That(bits.Length, Is.EqualTo(33));
+        Assert.That(bits[31], Is.True);
+        Assert.That(bits[32], Is.False);
+    }
+
+    [Test]
+    [TestCase(0, -1)]
+    [TestCase(0, 1)]
+    [TestCase(1, 33)]
+    [TestCase(1, int.MaxValue)]
+    [TestCase(-1, 0)]
+    public void RejectInconsistentBackingArray(int arrayLength, int bitLength)
+    {
+        var serializer = new Serializer([typeof(BitArray)],
+            new Settings { CustomTypeSerializers = [new NetBitArraySerializer(validateBackingLength: true)] });
+        using var stream = new MemoryStream();
+        serializer.SerializeDirect(stream, 0); // _version
+        serializer.SerializeDirect<int[]?>(stream, arrayLength < 0 ? null : new int[arrayLength]);
+        serializer.SerializeDirect(stream, bitLength);
+        stream.Position = 0;
+
+        Assert.Throws<InvalidOperationException>(() => serializer.DeserializeDirect(stream, out BitArray _));
+    }
+
+    [Test]
+    [TestCase(0, 0)]
+    [TestCase(1, 1)]
+    [TestCase(1, 32)]
+    [TestCase(2, 33)]
+    [TestCase(2, 64)]
+    [TestCase(4, 1)] // Legacy clients may keep unused backing capacity after shrinking.
+    public void AcceptValidBackingCapacity(int arrayLength, int bitLength)
+    {
+        var serializer = new Serializer([typeof(BitArray)],
+            new Settings { CustomTypeSerializers = [new NetBitArraySerializer(validateBackingLength: true)] });
+        using var stream = new MemoryStream();
+        var array = Enumerable.Repeat(0x12345678, arrayLength).ToArray();
+        serializer.SerializeDirect(stream, 0);
+        serializer.SerializeDirect(stream, array);
+        serializer.SerializeDirect(stream, bitLength);
+        stream.Position = 0;
+
+        serializer.DeserializeDirect(stream, out BitArray actual);
+        var expected = new BitArray(array) { Length = bitLength };
+        Assert.That(actual.Cast<bool>(), Is.EqualTo(expected.Cast<bool>()));
     }
 
     [Serializable]

@@ -354,7 +354,7 @@ namespace Robust.Shared
             CVarDef.Create("net.pvs_exit_budget", 75, CVar.ARCHIVE | CVar.CLIENTONLY);
 
         /// <summary>
-        /// ZSTD compression level to use when compressing game states. Used by both networking and replays.
+        /// ZSTD compression level to use when compressing game states for PVS.
         /// </summary>
         public static readonly CVarDef<int> NetPvsCompressLevel =
             CVarDef.Create("net.pvs_compress_level", 3, CVar.ARCHIVE);
@@ -2037,10 +2037,21 @@ namespace Robust.Shared
         /// <summary>
         /// Uncompressed size of individual files created by the replay (in kilobytes), where each file contains data
         /// for one or more ticks. Actual files may be slightly larger, this is just a threshold for the file to get
-        /// written. After compressing, the files are generally ~30% of their uncompressed size.
+        /// written. After compressing the files are generally ~20% of their uncompressed size.
         /// </summary>
         public static readonly CVarDef<int> ReplayTickBatchSize = CVarDef.Create("replay.replay_tick_batchSize",
-            1024, CVar.ARCHIVE);
+            16 * 1024, CVar.ARCHIVE);
+
+        /// <summary>
+        /// ZSTD compression level used for replay files. Replays get compressed on a background thread and don't need
+        /// to be as fast as network game states (<see cref="NetPvsCompressLevel"/>).
+        /// </summary>
+        /// <remarks>
+        /// The actual bandwidth used by replays is very low but the higher compression levels will require more of a CPU core.
+        /// If you want replays slightly smaller consider going up to 19.
+        /// </remarks>
+        public static readonly CVarDef<int> ReplayCompressLevel = CVarDef.Create("replay.compress_level",
+            9, CVar.ARCHIVE);
 
         /// <summary>
         /// The max amount of pending write commands while recording replays.
@@ -2051,9 +2062,11 @@ namespace Robust.Shared
         /// Number of replay data blocks (each ≈ one <c>data_N</c> file) the client keeps resident in memory
         /// at once during playback. The full replay is no longer loaded entirely into RAM; blocks are read
         /// lazily and evicted (LRU) once this window is exceeded. Higher values use more memory but reduce
-        /// re-reads when scrubbing back and forth. Minimum effective value is 2.
+        /// re-reads when scrubbing back and forth. Minimum effective value is 2. At the default
+        /// recording batch threshold (16 MiB), two blocks contain roughly 32 MiB of serialized input,
+        /// before deserialization overhead and batch overshoot.
         /// </summary>
-        public static readonly CVarDef<int> ReplayLoadedBlockWindow = CVarDef.Create("replay.loaded_block_window", 8);
+        public static readonly CVarDef<int> ReplayLoadedBlockWindow = CVarDef.Create("replay.loaded_block_window", 2);
 
         /// <summary>
         /// Whether or not server-side replay recording is enabled.

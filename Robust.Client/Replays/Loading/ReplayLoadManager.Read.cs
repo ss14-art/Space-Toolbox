@@ -21,25 +21,44 @@ public sealed partial class ReplayLoadManager
 {
     public async Task<ReplayData> LoadReplayAsync(IReplayFileReader fileReader, LoadReplayCallback callback)
     {
+        bool? previousPause = null;
+        try
+        {
+            if (_client.RunLevel == ClientRunLevel.Initialize)
+                _client.StartSinglePlayer();
+            else if (_client.RunLevel != ClientRunLevel.SinglePlayerGame)
+                throw new Exception($"Invalid runlevel: {_client.RunLevel}.");
+
+            previousPause = _timing.Paused;
+            _timing.Paused = true;
+            return await LoadReplayCoreAsync(fileReader, callback);
+        }
+        catch
+        {
+            // Only undo the pause if loading actually changed timing.
+            if (previousPause is { } paused)
+                _timing.Paused = paused;
+
+            // Playback never took ownership. Release the reader, including zip file handles.
+            fileReader.Dispose();
+            throw;
+        }
+    }
+
+    private async Task<ReplayData> LoadReplayCoreAsync(IReplayFileReader fileReader, LoadReplayCallback callback)
+    {
         // NOTE: fileReader is NOT disposed here. Ownership is transferred to the BufferedReplayDataProvider
         // below, which keeps reading data blocks lazily during playback and disposes the reader when the
         // replay is unloaded (ReplayPlaybackManager.StopReplay -> ReplayData.Dispose).
 
-        if (_client.RunLevel == ClientRunLevel.Initialize)
-            _client.StartSinglePlayer();
-        else if (_client.RunLevel != ClientRunLevel.SinglePlayerGame)
-            throw new Exception($"Invalid runlevel: {_client.RunLevel}.");
-
-        _timing.Paused = true;
-
-        var compressionContext = new ZStdCompressionContext();
         var metaData = LoadMetadata(fileReader);
 
         var totalData = fileReader.AllFiles.Count(x => x.Filename.StartsWith(DataFilePrefix));
 
         // Init messages are consumed at the very start of checkpoint generation, so load them up front.
-        var initData = LoadInitFile(fileReader, compressionContext);
-        compressionContext.Dispose();
+        ReplayMessage? initData;
+        using (var compressionContext = new ZStdCompressionContext())
+            initData = LoadInitFile(fileReader, compressionContext);
 
         // Index of which data file backs which range of tick indices, so the provider can re-read blocks
         // lazily during playback instead of keeping everything resident.

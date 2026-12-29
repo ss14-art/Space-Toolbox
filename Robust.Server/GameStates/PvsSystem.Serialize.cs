@@ -80,18 +80,21 @@ internal sealed partial class PvsSystem
     /// </summary>
     private void SerializeSessionState(PvsSession data)
     {
+        // The previous send job has joined. Drop any unpublished snapshot if sending was skipped.
+        data.StateStream = null;
         var state = ComputeSessionState(data);
         InterlockedHelper.Min(ref _oldestAck, data.FromTick.Value);
-        DebugTools.AssertEqual(data.StateStream, null);
 
-        // PVS benchmarks use dummy sessions.
-        // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
-        if (data.Session.Channel is not DummyChannel)
+        try
         {
-            data.StateStream = data.GetStateBuffer();
-            _serializer.SerializeDirect(data.StateStream, state);
+            // PVS benchmarks use dummy sessions.
+            // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
+            if (data.Session.Channel is not DummyChannel)
+                data.SerializeStateBuffer(_serializer, state);
         }
-
-        ClearSessionState(data);
+        finally
+        {
+            ClearSessionState(data);
+        }
     }
 }

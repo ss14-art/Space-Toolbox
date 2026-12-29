@@ -1,5 +1,7 @@
+using System;
 using System.Numerics;
 using Robust.Shared.Audio.Effects;
+using Robust.Shared.Audio.Systems;
 using Robust.Shared.Serialization.Manager.Attributes;
 
 namespace Robust.Shared.Audio.Sources;
@@ -11,8 +13,6 @@ namespace Robust.Shared.Audio.Sources;
 [DataDefinition]
 internal partial class DummyAudioSource : IAudioSource
 {
-    public static DummyAudioSource Instance { get; } = new();
-
     public void Dispose()
     {
     }
@@ -56,10 +56,33 @@ internal partial class DummyAudioSource : IAudioSource
     public float Pitch { get; set; }
 
     /// <inheritdoc />
-    public float Volume { get; set; }
+    public float Volume
+    {
+        get => SharedAudioSystem.GainToVolume(Gain);
+        set => Gain = SharedAudioSystem.VolumeToGain(value);
+    }
 
     /// <inheritdoc />
-    public float Gain { get; set; }
+    public float Gain
+    {
+        get => _gain;
+        set => _gain = float.IsNaN(value) ? 0f : value;
+    }
+
+    private float _gain;
+
+    /// <inheritdoc />
+    public float ClientGain
+    {
+        get => _clientGain;
+        set => _clientGain = float.IsNaN(value) ? 0f : value;
+    }
+
+    private float _clientGain = 1f;
+
+    /// <inheritdoc />
+    // Headless audio does not have an EFX filter; mirror the non-EFX source gain.
+    public float FinalGain => Gain * ClientGain * MathF.Exp(-Occlusion * 0.3f);
 
     /// <inheritdoc />
     [DataField]

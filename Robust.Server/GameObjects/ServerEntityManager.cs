@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using Unsafe = System.Runtime.CompilerServices.Unsafe;
 using System.Runtime.InteropServices;
 using JetBrains.Annotations;
 using Prometheus;
@@ -34,6 +36,11 @@ namespace Robust.Server.GameObjects
         private static readonly Gauge EntitiesCount = Metrics.CreateGauge(
             "robust_entities_count",
             "Amount of alive entities.");
+
+        // Forge-Station/RobustToolbox 4dedf810b (HacksLua, MIT): observe queue depth after each tick.
+        private static readonly Gauge EntityMsgQueueSize = Metrics.CreateGauge(
+            "robust_entity_msg_queue_size",
+            "Number of queued MsgEntity messages on the server after tick processing.");
 
         [Dependency] private IReplayRecordingManager _replay = default!;
         [Dependency] private IServerNetManager _networkManager = default!;
@@ -182,6 +189,7 @@ namespace Robust.Server.GameObjects
             base.TickUpdate(frameTime, noPredictions, histogram);
 
             EntitiesCount.Set(Entities.Count);
+            EntityMsgQueueSize.Set(_queue.Count);
         }
 
         private void UpdateTickHistogram(Histogram? histogram)
@@ -253,14 +261,12 @@ namespace Robust.Server.GameObjects
 
         private void HandleInputCmds(MsgInputCmds message)
         {
-            if (!message.MsgChannel.IsConnected)
+            if (!TryGetActiveSession(_playerManager, message.MsgChannel, out var player))
                 return;
 
-            var player = _playerManager.GetSessionByChannel(message.MsgChannel);
-            ref var state = ref CollectionsMarshal.GetValueRefOrAddDefault(
-                _sequencedMessageStates,
-                player,
-                out _);
+            ref var state = ref CollectionsMarshal.GetValueRefOrNullRef(_sequencedMessageStates, player);
+            if (Unsafe.IsNullRef(ref state))
+                return;
 
             // Commands repeat until acknowledged, so most are duplicates due to ping.
             var previous = message.PreviousSequence;
@@ -322,35 +328,43 @@ namespace Robust.Server.GameObjects
 
         private bool QueueEntityNetworkMessage(MsgEntity message)
         {
-            if (message.Sequence == 0 || !message.MsgChannel.IsConnected)
+            if (!TryGetActiveSession(_playerManager, message.MsgChannel, out var player))
+                return false;
+
+            if (message.Sequence == 0)
                 return true;
 
-            var player = _playerManager.GetSessionByChannel(message.MsgChannel);
-            ref var state = ref CollectionsMarshal.GetValueRefOrAddDefault(
-                _sequencedMessageStates,
-                player,
-                out _);
+            ref var state = ref CollectionsMarshal.GetValueRefOrNullRef(_sequencedMessageStates, player);
+            if (Unsafe.IsNullRef(ref state))
+                return false;
 
             // Preserve reliable stream order while still using SourceTick as the eligibility tick.
             return state.Queue(message);
         }
 
+        // Adapted from MetalSage/RobustToolbox 8de5fa5ec (MIT) for the 300.0.0 sequencing model.
+        internal static bool TryGetActiveSession(ISharedPlayerManager players, INetChannel channel,
+            [NotNullWhen(true)] out ICommonSession? session)
+        {
+            session = null;
+            // Session lookup is keyed by user ID, which can resolve a new session after a reconnect.
+            return channel.IsConnected
+                && players.TryGetSessionByChannel(channel, out session)
+                && ReferenceEquals(session.Channel, channel)
+                && session.Status is SessionStatus.Connected or SessionStatus.InGame;
+        }
+
         private void DispatchEntityNetworkMessage(MsgEntity message)
         {
-            // Don't try to retrieve the session if the client disconnected
-            if (!message.MsgChannel.IsConnected)
-            {
+            // Recheck because queued messages can outlive the session that sent them.
+            if (!TryGetActiveSession(_playerManager, message.MsgChannel, out var player))
                 return;
-            }
-
-            var player = _playerManager.GetSessionByChannel(message.MsgChannel);
 
             if (message.Sequence != 0)
             {
-                ref var state = ref CollectionsMarshal.GetValueRefOrAddDefault(
-                    _sequencedMessageStates,
-                    player,
-                    out _);
+                ref var state = ref CollectionsMarshal.GetValueRefOrNullRef(_sequencedMessageStates, player);
+                if (Unsafe.IsNullRef(ref state))
+                    return;
 
                 // Stale queued messages must not overwrite newer input state.
                 if (!state.MarkProcessed(message.Sequence))

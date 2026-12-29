@@ -47,7 +47,60 @@ END TEMPLATE-->
 
 ### Other
 
+*None yet*
+
+### Internal
+
+*None yet*
+
+
+## 300.0.0
+
+### Breaking changes
+
+* `IAudioSource.Gain` and `Volume` no longer include occlusion when read. Use `FinalGain` for the combined gain; on EFX-capable devices, occlusion is applied separately by a filter.
+* Colors passed to `DrawPrimitives` and filled `DrawCircle` are no longer converted from sRGB twice, so they will look brighter. Remove any `Color.ToSrgb` calls that made up for it.
+* `DrawVertexUV2DColor.Color` is documented as sRGB rather than linear. The default shader preset already converts it to linear; remove any `Color.FromSrgb` calls when using that preset. Raw shaders do not perform this conversion automatically: pass sRGB vertex colors and explicitly convert `modulate` to linear in the raw shader when linear values are required.
+* Content can no longer define ref fields, or write to readonly fields of other assemblies.
+* Content can no longer write through readonly references, such as `in` parameters and `ref readonly` returns.
+* `ControlRenderArguments.Total` and `ControlRenderArguments.CoordinateTransform` are now internal.
+* `IDynamicTypeFactory` and `ISandboxHelper` can no longer create delegates.
+* Audio output device changes are applied live when OpenAL supports reopening the device in place. Otherwise the current context and cached audio remain valid; restart the client to apply the selected device.
+* Content on the client can only write files with known safe extensions to user data, and can no longer modify the client config or `/soundfonts`.
+* Malformed soundfonts from content are now rejected. Vorbis-compressed content soundfonts (SF3) remain temporarily disabled until the bundled FluidSynth is at least 2.6.4; user-data soundfonts are loaded only from `/soundfonts`. The trusted local `ROBUST_SOUNDFONT_OVERRIDE` environment variable still supports valid soundfonts at arbitrary disk paths.
+* MIDI NRPN events are now ignored.
+* `MapLightComponent.AmbientLightColor`, `SharedMapSystem.SetAmbientLight`, `GetClearColorEvent.Color` and `IClyde.GetClearColor` are now sRGB. Remove any `Color.FromSrgb` calls from values passed to them. Migrate saved map/prototype `ambientLightColor` values that were authored in linear light to sRGB (convert RGB once with `Color.ToSrgb`, preserving alpha); leave already-sRGB values unchanged. Apply that data migration together with the content-side color-contract update when moving to engine 300, not on the old engine.
+* `LightLevelSystem` light colors are now sRGB instead of linear. Use `Color.ToLinear()` before doing any maths on them.
+
+### New features
+
+* Added `ClientGain` to `IAudioSource` and `AudioComponent`, a multiplier for clients to change how loud they hear a sound without it being overwritten.
+* `replay_load` opens the FileDialogManager if no args are supplied.
+* Replays now have their own compression level cvar, `replay.compress_level` (default 9) instead of using `net.pvs_compress_level` (default 3).
+* The default `replay.replay_tick_batchSize` increased from 1 MiB to 16 MiB for better compression. The default `replay.loaded_block_window` decreased from 8 to 2 to limit decoded replay cache memory; actual usage also includes decoded objects and batch overhead.
+* `MarkupNode` now lazily allocates its attributes dictionary when `Attributes` is accessed. Use `node.TryGetAttribute` to avoid the allocation.
+* Added `LinearColor` for colors in linear light, and `Color.ToLinear()` to get one.
+
+### Bugfixes
+
+* Fixed `DrawPrimitives` and filled `DrawCircle` colors being too dark.
+* Fixed filled circles drawn with `DrawingHandleWorld.DrawCircle` ignoring `Modulate`.
+* `BaseButton.SetClickPressed` no longer plays the click sound if the button was already in the requested state.
+* Fixed a client crash when disconnecting with the entity or tile spawn window open.
+* Fix clients that join just after the server starts being sent a full game state every tick until their first ack arrives.
+* Fix zstd streams and WebView reading out of bounds with misbehaving streams.
+* Fix `IFileDialogManager.SaveFile` being able to save outside of the folder the user picked when appending an extension.
+* Closing a secondary window no longer leaks its OpenGL context, and frees its render texture right away instead of waiting for the GC.
+* Fix client crash when no audio device is available.
+* `LightLevelSystem` now converts light colors to linear like the renderer does.
+
+### Other
+
+* The client now compiles NetSerializer's deserializers during startup rather than the first time each type is received.
+* Fluidsynth is now loaded during the loading screen, rather than when the first instrument starts playing.
 * Updated SpaceWizards.NetSerializer to 1.2.0.
+* Graphics debugger groups now go through the render queue so that queued draws show up in the right group.
+* Exceptions from the client's user data directory no longer contain the real path on disk.
 
 ### Internal
 

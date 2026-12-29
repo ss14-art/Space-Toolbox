@@ -41,6 +41,9 @@ namespace Robust.Client.UserInterface.Controls
         public override LayoutContainer PopupRoot => _popupRoot ?? throw new InvalidOperationException(
             $"Tried to access root controls without calling {nameof(CreateRootControls)}!");
 
+        // The root controls might not exist yet (e.g. while constructing a secondary window).
+        internal bool IsPopupLayer(Control control) => control == _modalRoot || control == _popupRoot;
+
         /// <summary>
         /// Creates root controls (e.g. <see cref="UIRoot.ModalRoot"/>) that are necessary for the UI system to
         /// fully function.

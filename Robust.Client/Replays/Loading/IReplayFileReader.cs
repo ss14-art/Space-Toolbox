@@ -101,6 +101,22 @@ public sealed class ReplayFileReaderZip : IReplayFileReader
         _prefix = prefix;
     }
 
+    /// <summary>
+    /// Open a stream owned by the resulting reader. Dispose the stream if archive construction fails.
+    /// </summary>
+    internal static ReplayFileReaderZip OpenArchive(Stream stream, ResPath prefix)
+    {
+        try
+        {
+            return new ReplayFileReaderZip(new ZipArchive(stream), prefix);
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
     public bool Exists(ResPath path)
     {
         return GetEntry(path) != null;

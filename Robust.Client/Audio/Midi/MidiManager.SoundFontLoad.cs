@@ -99,9 +99,18 @@ internal sealed partial class MidiManager
         _midiSawmill.Debug($"Loading soundfonts from content directory {ContentCustomSoundfontDirectory}");
         foreach (var file in _resourceManager.ContentFindFiles(ContentCustomSoundfontDirectory))
         {
+            // The safety check identifies compression from the file data, not its extension.
             if (file.Extension != "sf2" && file.Extension != "dls" && file.Extension != "sf3") continue;
             _midiSawmill.Debug($"Loading content soundfont {file}");
-            renderer.LoadSoundfontResource(file);
+
+            try
+            {
+                renderer.LoadSoundfontResource(file);
+            }
+            catch (FluidSynthInteropException)
+            {
+                _midiSawmill.Error($"Failed to load content soundfont {file}");
+            }
         }
 
         // Load every soundfont from the user data directory last, since those may override any other soundfont.
@@ -132,6 +141,22 @@ internal sealed partial class MidiManager
     internal static bool IsValidPrefix(string prefix)
     {
         return prefix is PrefixLegacy or PrefixUser or PrefixResources;
+    }
+
+    internal static bool IsUserSoundfontPath(ResPath path)
+    {
+        if (!path.CanonPath.StartsWith("/soundfonts/", StringComparison.Ordinal) || !ResPath.IsValidPath(path.CanonPath))
+            return false;
+
+        foreach (var segment in path.CanonPath.Split(ResPath.Separator))
+        {
+            // Win32 also normalizes trailing spaces in path segments. Reject such traversal aliases here
+            // rather than allowing a native soundfont read outside the protected directory.
+            if (segment.TrimEnd(' ') == "..")
+                return false;
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -190,7 +215,7 @@ internal sealed partial class MidiManager
             switch (prefix)
             {
                 case PrefixUser:
-                    return resourceCache.UserData.OpenRead(resourcePath);
+                    return OpenUser(resourcePath);
                 case PrefixResources:
                     if (TryOpenContent(resourcePath, out var contentStream))
                         return contentStream;
@@ -201,10 +226,19 @@ internal sealed partial class MidiManager
                     if (TryOpenContent(resourcePath, out var stream))
                         return stream;
 
-                    return resourceCache.UserData.OpenRead(resourcePath);
+                    return OpenUser(resourcePath);
                 default:
                     throw new UnreachableException("Invalid prefix specified!");
             }
+        }
+
+        private Stream OpenUser(ResPath path)
+        {
+            // Content can write to the rest of user data.
+            if (!IsUserSoundfontPath(path))
+                throw new InvalidOperationException($"User soundfonts must be in {CustomSoundfontDirectory}: {path}");
+
+            return _parent._resourceManager.UserData.OpenRead(path);
         }
 
         private bool TryOpenContent(ResPath path, [NotNullWhen(true)] out Stream? stream)
@@ -225,6 +259,17 @@ internal sealed partial class MidiManager
                     using (file)
                     {
                         data = file.CopyToArray();
+                    }
+
+                    if (!IsSafeSoundfont(data, out var compressedUnsupported))
+                    {
+                        if (compressedUnsupported)
+                        {
+                            throw new InvalidOperationException(
+                                $"Compressed content soundfont {path} is disabled until FluidSynth 2.6.4 or newer is shipped");
+                        }
+
+                        throw new InvalidOperationException($"Content soundfont is malformed: {path}");
                     }
 
                     _contentCache[path] = data;

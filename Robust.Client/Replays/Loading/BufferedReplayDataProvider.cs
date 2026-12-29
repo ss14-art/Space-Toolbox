@@ -16,7 +16,8 @@ namespace Robust.Client.Replays.Loading;
 /// loaded and lazily (re)reads blocks from the replay file on demand.
 /// </summary>
 /// <remarks>
-/// Each block corresponds to one <c>data_N</c> file in the replay (≈1 MB uncompressed). When playing
+/// Each block corresponds to one <c>data_N</c> file in the replay (≈16 MiB uncompressed at the default
+/// recording threshold, or a different size depending on the recording settings). When playing
 /// back linearly a block boundary is crossed only every few seconds, so the synchronous decompress +
 /// deserialize cost is negligible and no background prefetch thread is needed. Jumping around (scrubbing)
 /// loads whichever blocks lie between the nearest checkpoint and the target tick; older blocks are

@@ -488,14 +488,18 @@ internal sealed partial class PvsSystem : EntitySystem
         WaitSendTask();
         WaitLeaveTask();
 
+        // Forge-Station/RobustToolbox 4dedf810b (HacksLua, MIT): remove disconnected sessions from the seen cache and pending disconnect list.
         foreach (var session in _disconnected)
         {
+            _seenAllEnts.Remove(session);
             if (PlayerData.Remove(session, out var pvsSession))
             {
                 ClearSendHistory(pvsSession);
                 FreeSessionDataMemory(pvsSession);
             }
         }
+
+        _disconnected.Clear();
     }
 
     private WaitHandle? _sendTask;

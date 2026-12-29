@@ -128,8 +128,11 @@ namespace Robust.Client
                     deps.Register<IClyde, Clyde>();
                     deps.Register<IClipboardManager, Clyde>();
                     deps.Register<IClydeInternal, Clyde>();
-                    deps.Register<IAudioManager, AudioManager>();
-                    deps.Register<IAudioInternal, AudioManager>();
+                    // Audio device selection must wait until the configuration has loaded.
+                    deps.Register<AudioManager>();
+                    deps.Register<HeadlessAudioManager>();
+                    deps.Register<IAudioManager, ConfiguredAudioManager>();
+                    deps.Register<IAudioInternal, ConfiguredAudioManager>();
                     deps.Register<IInputManager, ClydeInputManager>();
                     deps.Register<IUriOpener, UriOpener>();
                     deps.Register<ISystemFontManager, SystemFontManager>();

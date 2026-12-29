@@ -41,17 +41,17 @@ namespace Robust.Shared.ContentPack
         public IWritableDirProvider UserData { get; private set; } = default!;
 
         /// <inheritdoc />
-        public virtual void Initialize(string? userData, bool hideRootDir)
+        public virtual void Initialize(string? userData, bool hideRootDir, params ResPath[] protectedPaths)
         {
             Sawmill = _logManager.GetSawmill("res");
 
             if (userData != null)
             {
-                UserData = new WritableDirProvider(Directory.CreateDirectory(userData), hideRootDir);
+                UserData = new WritableDirProvider(Directory.CreateDirectory(userData), hideRootDir, protectedPaths);
             }
             else
             {
-                UserData = new VirtualWritableDirProvider();
+                UserData = new VirtualWritableDirProvider(protectedPaths);
             }
 
             _config.OnValueChanged(CVars.ResStreamSeekMode, i => _streamSeekMode = (StreamSeekMode)i, true);

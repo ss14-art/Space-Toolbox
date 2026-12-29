@@ -1,5 +1,3 @@
-#if TOOLS
-
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
@@ -232,6 +230,8 @@ internal sealed partial class AssemblyTypeChecker
                 case ILOpCode.Conv_ovf_i2:
                 case ILOpCode.Conv_ovf_i4:
                 case ILOpCode.Conv_ovf_i8:
+                case ILOpCode.Conv_ovf_u1:
+                case ILOpCode.Conv_ovf_u2:
                 case ILOpCode.Conv_ovf_u4:
                 case ILOpCode.Conv_ovf_u8:
                 case ILOpCode.Conv_ovf_i:
@@ -240,6 +240,8 @@ internal sealed partial class AssemblyTypeChecker
                 case ILOpCode.Conv_ovf_i2_un:
                 case ILOpCode.Conv_ovf_i4_un:
                 case ILOpCode.Conv_ovf_i8_un:
+                case ILOpCode.Conv_ovf_u1_un:
+                case ILOpCode.Conv_ovf_u2_un:
                 case ILOpCode.Conv_ovf_u4_un:
                 case ILOpCode.Conv_ovf_u8_un:
                 case ILOpCode.Conv_ovf_i_un:
@@ -461,5 +463,3 @@ internal sealed partial class AssemblyTypeChecker
         }
     }
 }
-
-#endif

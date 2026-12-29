@@ -166,7 +166,8 @@ namespace Robust.Shared.ContentPack
                 {
                     // If possible, load from disk path instead.
                     // This probably improves performance or something and makes debugging etc more reliable.
-                    if (_res.TryGetDiskFilePath(path, out var diskPath))
+                    // Not when sandboxing, the file could have changed since it was checked.
+                    if (!_sandboxingEnabled && _res.TryGetDiskFilePath(path, out var diskPath))
                     {
                         LoadGameAssembly(diskPath, skipVerify: true);
                     }
@@ -236,6 +237,19 @@ namespace Robust.Shared.ContentPack
 
         public void LoadGameAssembly(Stream assembly, Stream? symbols = null, bool skipVerify = false)
         {
+            if (_sandboxingEnabled && !skipVerify)
+            {
+                // The input may be backed by a mutable file or content root. Verify and load one snapshot.
+                if (assembly.CanSeek)
+                    assembly.Position = 0;
+                using var snapshot = assembly.CopyToMemoryStream();
+                if (!MakeTypeChecker().CheckAssembly(snapshot))
+                    throw new TypeCheckFailedException();
+
+                LoadGameAssembly(snapshot, symbols, skipVerify: true);
+                return;
+            }
+
             if (!skipVerify && !MakeTypeChecker().CheckAssembly(assembly))
             {
                 throw new TypeCheckFailedException();
@@ -250,7 +264,11 @@ namespace Robust.Shared.ContentPack
             }
             else
             {
-                gameAssembly = Assembly.Load(assembly.CopyToArray(), symbols?.CopyToArray());
+                // ContentStart relies on one assembly identity in the default context.
+                // Assembly.Load(byte[]) instead creates its own context and duplicates content types.
+                gameAssembly = _sandboxingEnabled
+                    ? AssemblyLoadContext.Default.LoadFromStream(assembly, symbols)
+                    : Assembly.Load(assembly.CopyToArray(), symbols?.CopyToArray());
             }
 
             InitMod(gameAssembly);
@@ -258,6 +276,15 @@ namespace Robust.Shared.ContentPack
 
         public void LoadGameAssembly(string diskPath, bool skipVerify = false)
         {
+            if (_sandboxingEnabled)
+            {
+                // A disk path is not a verified snapshot, even if a caller asks to skip verification.
+                // Read one stable copy for both type checking and loading, in either load-context mode.
+                using var data = File.OpenRead(diskPath);
+                LoadGameAssembly(data);
+                return;
+            }
+
             if (!skipVerify && !MakeTypeChecker().CheckAssembly(diskPath))
             {
                 throw new TypeCheckFailedException();

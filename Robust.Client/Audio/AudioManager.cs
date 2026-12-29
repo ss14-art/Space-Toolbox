@@ -56,7 +56,7 @@ internal sealed partial class AudioManager : IAudioInternal
 
     internal ISawmill OpenALSawmill = default!;
 
-    private void _audioCreateContext()
+    private bool _audioCreateContext()
     {
         var useHrtf = _cfg.GetCVar(CVars.AudioHrtf);
 
@@ -93,7 +93,12 @@ internal sealed partial class AudioManager : IAudioInternal
 
         _openALContext = ALC.CreateContext(_openALDevice, attributeList);
 
-        ALC.MakeContextCurrent(_openALContext);
+        if (_openALContext == ALContext.Null || !ALC.MakeContextCurrent(_openALContext))
+        {
+            _checkAlcError(_openALDevice);
+            return false;
+        }
+
         _checkAlcError(_openALDevice);
         _checkAlError();
 
@@ -102,6 +107,15 @@ internal sealed partial class AudioManager : IAudioInternal
         OpenALSawmill.Debug("OpenAL Renderer: {0}", AL.Get(ALGetString.Renderer));
         OpenALSawmill.Debug("OpenAL Version: {0}", AL.Get(ALGetString.Version));
         OpenALSawmill.Debug("HRTF status: {0}", hrtfEnabled == 1 ? "Enabled" : "Disabled");
+        return true;
+    }
+
+    /// <summary>
+    /// Try the configured device first, then the default. A successful attempt includes context creation.
+    /// </summary>
+    internal static bool TryConfiguredDevice(string preferredDevice, Func<string?, bool> tryDevice)
+    {
+        return (!string.IsNullOrEmpty(preferredDevice) && tryDevice(preferredDevice)) || tryDevice(null);
     }
 
     public IReadOnlyList<string> GetAudioDevices()
@@ -126,53 +140,62 @@ internal sealed partial class AudioManager : IAudioInternal
         return null;
     }
 
-    private bool _audioOpenDevice()
+    private bool TryOpenConfiguredDevice()
     {
         var preferredDevice = _cfg.GetCVar(CVars.AudioDevice);
+        return TryConfiguredDevice(preferredDevice, TryOpenDeviceAndContext);
+    }
 
-        // Open device.
-        if (!string.IsNullOrEmpty(preferredDevice))
+    private bool TryOpenDeviceAndContext(string? name)
+    {
+        _openALDevice = ALC.OpenDevice(name);
+        if (_openALDevice == ALDevice.Null)
         {
-            _openALDevice = ALC.OpenDevice(preferredDevice);
-            if (_openALDevice == IntPtr.Zero)
-            {
-                OpenALSawmill.Warning("Unable to open preferred audio device '{0}': {1}. Falling back default.",
-                    preferredDevice, ALC.GetError(ALDevice.Null));
-
-                _openALDevice = ALC.OpenDevice(null);
-            }
-        }
-        else
-        {
-            _openALDevice = ALC.OpenDevice(null);
-        }
-
-        _checkAlcError(_openALDevice);
-
-        if (_openALDevice == IntPtr.Zero)
-        {
-            OpenALSawmill.Error("Unable to open OpenAL device! {1}", ALC.GetError(ALDevice.Null));
+            OpenALSawmill.Warning("Unable to open OpenAL device '{0}': {1}",
+                name ?? "<default>", ALC.GetError(ALDevice.Null));
             return false;
         }
 
-        // Load up ALC extensions.
-        var s = ALC.GetString(_openALDevice, AlcGetString.Extensions) ?? "";
-        foreach (var extension in s.Split(' '))
+        var success = false;
+        try
         {
-            _alcDeviceExtensions.Add(extension);
+            ReloadDeviceExtensions();
+            success = _audioCreateContext();
+            return success;
         }
-        return true;
+        finally
+        {
+            if (!success)
+                CloseAudioDevice();
+        }
     }
 
-    private void InitializeAudio()
+    private void CloseAudioDevice()
+    {
+        if (_openALContext != ALContext.Null)
+        {
+            ALC.MakeContextCurrent(ALContext.Null);
+            ALC.DestroyContext(_openALContext);
+            _openALContext = ALContext.Null;
+        }
+
+        if (_openALDevice != ALDevice.Null)
+        {
+            ALC.CloseDevice(_openALDevice);
+            _openALDevice = ALDevice.Null;
+        }
+
+        _alcDeviceExtensions.Clear();
+        _alContextExtensions.Clear();
+    }
+
+    private bool InitializeAudio()
     {
         OpenALSawmill = _logMan.GetSawmill("clyde.oal");
 
-        if (!_audioOpenDevice())
-            return;
-
-        // Create OpenAL context.
-        _audioCreateContext();
+        // The configuration file, environment and command-line overrides are all loaded by this point.
+        if (!TryOpenConfiguredDevice())
+            return false;
 
         IsEfxSupported = HasAlDeviceExtension("ALC_EXT_EFX");
 
@@ -186,6 +209,7 @@ internal sealed partial class AudioManager : IAudioInternal
 
         _reload.OnChanged += OnReload;
         _audioInitialized = true;
+        return true;
     }
 
     private void OnMuteUnfocusedChanged(bool muteUnfocused)
@@ -240,22 +264,10 @@ internal sealed partial class AudioManager : IAudioInternal
             return;
         }
 
-        // The skrunkly path that's hopefully never needed.
+        // A full rebuild would invalidate every cached AudioStream buffer ID, even if opening the
+        // replacement succeeds. Keep the current context and its resources; startup will try the CVar.
         OpenALSawmill.Warning(
-            "ALC_SOFT_reopen_device is unavailable or failed. Falling back to full audio device rebuild.");
-
-        DisposeAllAudio();
-        FlushALDisposeQueues();
-
-        if (!_audioOpenDevice())
-        {
-            OpenALSawmill.Error("Failed to reopen OpenAL device after device switch.");
-            return;
-        }
-
-        _audioCreateContext();
-        IsEfxSupported = HasAlDeviceExtension("ALC_EXT_EFX");
-        SetMasterGain(_cfg.GetCVar(CVars.AudioMasterVolume));
+            "Cannot switch the OpenAL output device in place. Keeping the current device; restart the client to apply audio.device.");
     }
 
     private bool TryReopenAudioDevice(string requestedDevice)

@@ -23,7 +23,7 @@ namespace Robust.Shared.Serialization;
 /// This code is designed to be backportable &amp; network compatible with the previous behavior on .NET 9.
 /// </para>
 /// </remarks>
-internal sealed class NetBitArraySerializer : IDynamicTypeSerializer
+internal sealed class NetBitArraySerializer(bool validateBackingLength = false) : IDynamicTypeSerializer
 {
     // NOTE: MUST be a IDynamicTypeSerializer for compatibility!
     // Can be changed in the future.
@@ -61,7 +61,9 @@ internal sealed class NetBitArraySerializer : IDynamicTypeSerializer
 
     public void GenerateReaderMethod(Serializer serializer, Type type, ILGenerator il)
     {
-        var method = typeof(NetBitArraySerializer).GetMethod("Read", BindingFlags.Static | BindingFlags.NonPublic)!;
+        // Reader selection is local policy, not wire format. The CDN client keeps its original reader.
+        var readerName = validateBackingLength ? nameof(ReadChecked) : nameof(Read);
+        var method = typeof(NetBitArraySerializer).GetMethod(readerName, BindingFlags.Static | BindingFlags.NonPublic)!;
 
         // arg0: Serializer, arg1: stream, arg2: out value
         il.Emit(OpCodes.Ldarg_0);
@@ -87,10 +89,28 @@ internal sealed class NetBitArraySerializer : IDynamicTypeSerializer
 
     [UsedImplicitly]
     private static void Read(Serializer serializer, Stream stream, out BitArray value)
+        => ReadCore(serializer, stream, out value, validate: false);
+
+    [UsedImplicitly]
+    private static void ReadChecked(Serializer serializer, Stream stream, out BitArray value)
+        => ReadCore(serializer, stream, out value, validate: true);
+
+    private static void ReadCore(Serializer serializer, Stream stream, out BitArray value, bool validate)
     {
         serializer.DeserializeDirect<int>(stream, out _); // _version
         serializer.DeserializeDirect<int[]>(stream, out var array); // m_array
         serializer.DeserializeDirect<int>(stream, out var length); // m_length
+
+        // MetalSage/RobustToolbox c390dc561 (MIT): reject inconsistent input before BitArray.Length can allocate.
+        if (validate)
+        {
+            if (array == null)
+                throw new InvalidOperationException("BitArray backing array cannot be null.");
+
+            if (length < 0 || (((long) length + 31) >> 5) > array.Length)
+                throw new InvalidOperationException(
+                    $"BitArray length {length} is out of range for backing array of length {array.Length}.");
+        }
 
         value = new BitArray(array)
         {
