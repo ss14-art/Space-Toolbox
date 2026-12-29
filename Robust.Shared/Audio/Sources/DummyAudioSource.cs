@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using Robust.Shared.Audio.Effects;
+using Robust.Shared.Audio.Systems;
 using Robust.Shared.Serialization.Manager.Attributes;
 
 namespace Robust.Shared.Audio.Sources;
@@ -55,7 +56,11 @@ internal partial class DummyAudioSource : IAudioSource
     public float Pitch { get; set; }
 
     /// <inheritdoc />
-    public float Volume { get; set; }
+    public float Volume
+    {
+        get => SharedAudioSystem.GainToVolume(Gain);
+        set => Gain = SharedAudioSystem.VolumeToGain(value);
+    }
 
     /// <inheritdoc />
     public float Gain { get; set; }

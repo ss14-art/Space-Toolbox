@@ -1,6 +1,9 @@
+using System.Reflection;
+using Moq;
 using NUnit.Framework;
 using Robust.Client.Audio;
 using Robust.Client.Audio.Sources;
+using Robust.Shared.Log;
 
 namespace Robust.Client.Tests.Audio;
 
@@ -44,6 +47,23 @@ public sealed class AudioStartupTest
     }
 
     [Test]
+    public void UnavailableInPlaceSwitchPreservesRegisteredSource()
+    {
+        // A null native device exercises the unsupported-reopen path without depending on hardware.
+        var manager = new AudioManager { OpenALSawmill = Mock.Of<ISawmill>() };
+        using var source = new TestAudioSource(manager);
+        const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
+        var sources = (Dictionary<int, WeakReference<BaseAudioSource>>) typeof(AudioManager)
+            .GetField("_audioSources", instance)!.GetValue(manager)!;
+        sources.Add(1, new WeakReference<BaseAudioSource>(source));
+
+        typeof(AudioManager).GetMethod("SwitchAudioDevice", instance)!.Invoke(manager, ["Missing"]);
+
+        Assert.That(sources, Does.ContainKey(1));
+        Assert.That(source.Gain, Is.EqualTo(1f));
+    }
+
+    [Test]
     public void DisposedGainAndVolumeThrow()
     {
         using var source = new TestAudioSource();
@@ -59,7 +79,7 @@ public sealed class AudioStartupTest
     // No native device is used for testing the managed disposal contract.
     private sealed class TestAudioSource : BaseAudioSource
     {
-        public TestAudioSource() : base(new AudioManager(), 1)
+        public TestAudioSource(AudioManager? manager = null) : base(manager ?? new AudioManager(), 1)
         {
         }
 

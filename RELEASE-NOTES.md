@@ -65,10 +65,11 @@ END TEMPLATE-->
 * Content can no longer write through readonly references, such as `in` parameters and `ref readonly` returns.
 * `ControlRenderArguments.Total` and `ControlRenderArguments.CoordinateTransform` are now internal.
 * `IDynamicTypeFactory` and `ISandboxHelper` can no longer create delegates.
+* Audio output device changes are applied live when OpenAL supports reopening the device in place. Otherwise the current context and cached audio remain valid; restart the client to apply the selected device.
 * Content on the client can only write files with known safe extensions to user data, and can no longer modify the client config or `/soundfonts`.
-* Malformed soundfonts from content are now rejected. Vorbis-compressed content soundfonts (SF3) remain temporarily disabled until the bundled FluidSynth is at least 2.6.4; user-installed soundfonts can only be loaded from `/soundfonts`.
+* Malformed soundfonts from content are now rejected. Vorbis-compressed content soundfonts (SF3) remain temporarily disabled until the bundled FluidSynth is at least 2.6.4; user-data soundfonts are loaded only from `/soundfonts`. The trusted local `ROBUST_SOUNDFONT_OVERRIDE` environment variable still supports valid soundfonts at arbitrary disk paths.
 * MIDI NRPN events are now ignored.
-* `MapLightComponent.AmbientLightColor`, `SharedMapSystem.SetAmbientLight`, `GetClearColorEvent.Color` and `IClyde.GetClearColor` are now sRGB. Remove any `Color.FromSrgb` calls from values passed to them.
+* `MapLightComponent.AmbientLightColor`, `SharedMapSystem.SetAmbientLight`, `GetClearColorEvent.Color` and `IClyde.GetClearColor` are now sRGB. Remove any `Color.FromSrgb` calls from values passed to them. Migrate saved map/prototype `ambientLightColor` values that were authored in linear light to sRGB (convert RGB once with `Color.ToSrgb`, preserving alpha); leave already-sRGB values unchanged. Apply that data migration together with the content-side color-contract update when moving to engine 300, not on the old engine.
 * `LightLevelSystem` light colors are now sRGB instead of linear. Use `Color.ToLinear()` before doing any maths on them.
 
 ### New features

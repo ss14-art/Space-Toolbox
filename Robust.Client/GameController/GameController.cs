@@ -154,12 +154,8 @@ namespace Robust.Client
 
             _loadscr.LoadingStep(_audio.InitializePostWindowing, "Init audio");
 
-            _loadscr.LoadingStep(() =>
-                {
-                    if (displayMode != DisplayMode.Headless && _midiManager is MidiManager midiManager)
-                        midiManager.InitializeFluidsynth();
-                },
-                "Init MIDI");
+            var startupMidi = displayMode == DisplayMode.Headless ? null : _midiManager as MidiManager;
+            _loadscr.LoadingStep(() => startupMidi?.InitializeFluidsynth(), "Init MIDI");
 
             _loadscr.LoadingStep(_taskManager.Initialize, _taskManager);
             _loadscr.LoadingStep(_parallelMgr.Initialize, _parallelMgr);
@@ -183,7 +179,11 @@ namespace Robust.Client
 
             _modLoader.SetEnableSandboxing(!disableSandbox && Options.Sandboxing);
             if (!LoadModules())
+            {
+                // Normal game-thread cleanup is not reached when startup fails.
+                startupMidi?.Shutdown();
                 return false;
+            }
 
             foreach (var loadedModule in _modLoader.LoadedModules)
             {

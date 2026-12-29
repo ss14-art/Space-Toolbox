@@ -264,21 +264,10 @@ internal sealed partial class AudioManager : IAudioInternal
             return;
         }
 
-        // The skrunkly path that's hopefully never needed.
+        // A full rebuild would invalidate every cached AudioStream buffer ID, even if opening the
+        // replacement succeeds. Keep the current context and its resources; startup will try the CVar.
         OpenALSawmill.Warning(
-            "ALC_SOFT_reopen_device is unavailable or failed. Falling back to full audio device rebuild.");
-
-        DisposeAllAudio();
-        FlushALDisposeQueues();
-
-        CloseAudioDevice();
-        if (!TryOpenConfiguredDevice())
-        {
-            OpenALSawmill.Error("Failed to reopen OpenAL device after device switch.");
-            return;
-        }
-        IsEfxSupported = HasAlDeviceExtension("ALC_EXT_EFX");
-        SetMasterGain(_cfg.GetCVar(CVars.AudioMasterVolume));
+            "Cannot switch the OpenAL output device in place. Keeping the current device; restart the client to apply audio.device.");
     }
 
     private bool TryReopenAudioDevice(string requestedDevice)
