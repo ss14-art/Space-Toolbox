@@ -34,6 +34,27 @@ internal sealed class AssemblyTypeCheckerEscapesTest
         AssertAllowed(asm);
     }
 
+    [TestCase(ILOpCode.Conv_ovf_u1)]
+    [TestCase(ILOpCode.Conv_ovf_u2)]
+    [TestCase(ILOpCode.Conv_ovf_u1_un)]
+    [TestCase(ILOpCode.Conv_ovf_u2_un)]
+    public void CheckedUnsignedNarrowingAllowed(ILOpCode opCode)
+    {
+        var asm = new TestAssembly();
+        asm.AddType("Content.Test", "NumericConversions");
+        var signature = new BlobBuilder();
+        new BlobEncoder(signature).MethodSignature().Parameters(1,
+            r => r.Type().Int32(), p => p.AddParameter().Type().Int32());
+        asm.AddMethod("Narrow", signature, code =>
+        {
+            code.OpCode(ILOpCode.Ldarg_0);
+            code.OpCode(opCode);
+            code.OpCode(ILOpCode.Ret);
+        });
+
+        AssertAllowed(asm);
+    }
+
     [Test]
     public void DottedTypeNameBlocked()
     {

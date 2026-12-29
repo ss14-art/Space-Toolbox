@@ -12,8 +12,6 @@ namespace Robust.Shared.Audio.Sources;
 [DataDefinition]
 internal partial class DummyAudioSource : IAudioSource
 {
-    public static DummyAudioSource Instance { get; } = new();
-
     public void Dispose()
     {
     }

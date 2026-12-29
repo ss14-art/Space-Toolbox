@@ -60,7 +60,7 @@ END TEMPLATE-->
 
 * `IAudioSource.Gain` and `Volume` no longer include occlusion when read. Use `FinalGain` for the combined gain; on EFX-capable devices, occlusion is applied separately by a filter.
 * Colors passed to `DrawPrimitives` and filled `DrawCircle` are no longer converted from sRGB twice, so they will look brighter. Remove any `Color.ToSrgb` calls that made up for it.
-* `DrawVertexUV2DColor.Color` is documented as sRGB and not linear which is how it was already being rendered. Remove any `Color.FromSrgb` calls for it.
+* `DrawVertexUV2DColor.Color` is documented as sRGB rather than linear. The default shader preset already converts it to linear; remove any `Color.FromSrgb` calls when using that preset. Raw shaders do not perform this conversion automatically: pass sRGB vertex colors and explicitly convert `modulate` to linear in the raw shader when linear values are required.
 * Content can no longer define ref fields, or write to readonly fields of other assemblies.
 * Content can no longer write through readonly references, such as `in` parameters and `ref readonly` returns.
 * `ControlRenderArguments.Total` and `ControlRenderArguments.CoordinateTransform` are now internal.

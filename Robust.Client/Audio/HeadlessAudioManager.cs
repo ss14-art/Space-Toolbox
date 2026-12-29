@@ -46,7 +46,8 @@ internal sealed partial class HeadlessAudioManager : IAudioInternal
     /// <inheritdoc />
     public IAudioSource CreateAudioSource(AudioStream stream)
     {
-        return DummyAudioSource.Instance;
+        // Even without a device, callers read gain and other state back from each source.
+        return new DummyAudioSource();
     }
 
     public IReadOnlyList<string> GetAudioDevices()
@@ -62,7 +63,7 @@ internal sealed partial class HeadlessAudioManager : IAudioInternal
     /// <inheritdoc />
     public IBufferedAudioSource? CreateBufferedAudioSource(int buffers, bool floatAudio = false)
     {
-        return DummyBufferedAudioSource.Instance;
+        return new DummyBufferedAudioSource();
     }
 
     /// <inheritdoc />
