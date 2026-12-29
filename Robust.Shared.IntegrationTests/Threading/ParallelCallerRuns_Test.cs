@@ -87,19 +87,36 @@ internal sealed class ParallelCallerRuns_Test
     }
 
     [Test]
-    public void AdaptiveRangeCoverage()
+    public void AdaptiveClaimGroupCount()
     {
         for (var cpus = 1; cpus <= 16; cpus++)
         for (var batches = 2; batches < 5000; batches += 17)
         {
             var stride = ServerParallelPolicy.ClaimSize(batches, cpus);
-            var groups = ((long) batches + stride - 1) / stride;
             Assert.That(stride, Is.InRange(1, batches));
-            Assert.That((groups - 1) * stride, Is.LessThan(batches));
-            Assert.That(groups * stride, Is.GreaterThanOrEqualTo(batches));
+            var groups = ((long) batches + stride - 1) / stride;
             if (cpus > 1)
                 Assert.That(groups, Is.GreaterThanOrEqualTo(Math.Min(batches, cpus * 16)));
         }
+    }
+
+    [Test]
+    public void AdaptiveRangeCoverage(
+        [Values(2, 6, 16)] int cpus,
+        [Values(-1, 0, 1)] int offset,
+        [Values(0, 3)] int tail)
+    {
+        const int batchSize = 7;
+        // The stride changes from one to two at 32 batches per participant. Also exercise a short final batch.
+        var batches = 2 * 16 * cpus + offset;
+        var amount = batches * batchSize - tail;
+        var parallel = new ParallelManager();
+        parallel.EnableAdaptiveServerMode(cpus);
+        var job = new CountingJob(amount, batchSize);
+
+        parallel.ProcessNow(job, amount);
+
+        Assert.That(job.Runs, Is.All.EqualTo(1));
     }
 
     [Test]
