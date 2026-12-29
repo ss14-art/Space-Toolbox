@@ -38,9 +38,49 @@ internal sealed class ParallelCallerRuns_Test
     }
 
     [Test]
-    public void FinishesWhileThePoolIsBusy()
+    public void AdaptiveBudget([Values(1, 2, 4, 6, 8, 10, 12, 14, 16)] int cpus)
+    {
+        Assert.That(ServerParallelPolicy.Budget(0, cpus), Is.EqualTo(cpus));
+        Assert.That(ServerParallelPolicy.Budget(1000, cpus), Is.EqualTo(cpus));
+        Assert.That(ServerParallelPolicy.Budget(1, cpus), Is.EqualTo(1));
+        Assert.That(ServerParallelPolicy.Helpers(1000, cpus), Is.EqualTo(cpus - 1));
+        Assert.That(ServerParallelPolicy.Helpers(1, cpus), Is.Zero);
+        Assert.That(ServerParallelPolicy.ClaimSize(1, cpus), Is.EqualTo(1));
+    }
+
+    [Test]
+    public void AdaptiveExactCoverage([Values(1, 2, 4)] int cpus, [Values(1, 7, 64)] int batchSize)
     {
         var parallel = new ParallelManager();
+        parallel.EnableAdaptiveServerMode(cpus);
+        for (var repeat = 0; repeat < 3; repeat++)
+        {
+            var job = new CountingJob(4097, batchSize);
+            parallel.ProcessNow(job, job.Runs.Length);
+            Assert.That(job.Runs, Is.All.EqualTo(1));
+        }
+    }
+
+    [Test]
+    public void AdaptiveRangeCoverage()
+    {
+        for (var cpus = 1; cpus <= 16; cpus++)
+        for (var batches = 2; batches < 5000; batches += 17)
+        {
+            var stride = ServerParallelPolicy.ClaimSize(batches, cpus);
+            var groups = ((long) batches + stride - 1) / stride;
+            Assert.That(stride, Is.InRange(1, batches));
+            Assert.That((groups - 1) * stride, Is.LessThan(batches));
+            Assert.That(groups * stride, Is.GreaterThanOrEqualTo(batches));
+        }
+    }
+
+    [Test]
+    public void FinishesWhileThePoolIsBusy([Values(false, true)] bool adaptive)
+    {
+        var parallel = new ParallelManager();
+        if (adaptive)
+            parallel.EnableAdaptiveServerMode(Environment.ProcessorCount);
         // Not disposed: blockers and the watchdog may still be waiting on it when the test returns.
         var release = new ManualResetEventSlim();
         var blockers = Environment.ProcessorCount * 4;

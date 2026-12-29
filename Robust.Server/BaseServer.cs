@@ -270,7 +270,7 @@ namespace Robust.Server
 
             // Has to be done early because this guy's in charge of the main thread Synchronization Context.
             _taskManager.Initialize();
-            _parallelMgr.Initialize();
+            _parallelMgr.InitializeServer();
 
             LoadSettings();
 

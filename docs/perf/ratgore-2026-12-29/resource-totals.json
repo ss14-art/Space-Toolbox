@@ -1,0 +1,24 @@
+[
+  {
+    "cpu_sec_est": 490.41736984705926,
+    "cpu_ms_per_tick_est": 163.41852850128097,
+    "client_cpu_sec_est": 1119.4248350470068,
+    "sampled_wall_sec": 372.33012104034424,
+    "cpu_mean_pct_est": 131.71573883863118,
+    "host_cpu_mean_pct": 56.30177304964539,
+    "peak_rss_gib": 2.5510597229003906,
+    "read_mib": 0.1484375,
+    "write_mib": 0.0
+  },
+  {
+    "cpu_sec_est": 471.5195856451988,
+    "cpu_ms_per_tick_est": 157.1559080651791,
+    "client_cpu_sec_est": 1124.633519676447,
+    "sampled_wall_sec": 366.3912899494171,
+    "cpu_mean_pct_est": 128.69290252786723,
+    "host_cpu_mean_pct": 55.537328767123284,
+    "peak_rss_gib": 2.538745880126953,
+    "read_mib": 0.91796875,
+    "write_mib": 0.0
+  }
+]
