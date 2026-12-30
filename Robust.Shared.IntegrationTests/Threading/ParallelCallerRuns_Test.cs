@@ -2,8 +2,10 @@ using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using NUnit.Framework;
+using Prometheus;
 using Robust.Shared.Threading;
 
 namespace Robust.Shared.IntegrationTests.Threading;
@@ -29,19 +31,24 @@ internal sealed class ParallelCallerRuns_Test
         }
     }
 
-    private sealed class RecordingBulkJob(int amount, int batchSize) : IParallelBulkRobustJob
+    private class RecordingBulkJob(int amount, int batchSize) : IParallelBulkRobustJob
     {
         public readonly int[] Runs = new int[amount];
+        public readonly int[] RangeThreads = new int[(amount + batchSize - 1) / batchSize];
         public readonly ConcurrentQueue<(int Start, int End)> Ranges = new();
         public int BatchSize => batchSize;
 
         public void ExecuteRange(int startIndex, int endIndex)
         {
             Ranges.Enqueue((startIndex, endIndex));
+            RangeThreads[startIndex / batchSize] = Environment.CurrentManagedThreadId;
             for (var index = startIndex; index < endIndex; index++)
                 Interlocked.Increment(ref Runs[index]);
         }
     }
+
+    // Separate type name isolates the existing production metric label from all other job tests.
+    private sealed class ClaimMetricBulkJob(int amount, int batchSize) : RecordingBulkJob(amount, batchSize);
 
     [Test]
     public void EveryIndexRunsOnce([Values(3, 64, 1000, 4097)] int amount, [Values(1, 7, 64)] int batchSize)
@@ -140,6 +147,45 @@ internal sealed class ParallelCallerRuns_Test
             Assert.That(job.Runs, Is.All.EqualTo(1));
             Assert.That(job.Ranges.ToArray(), Is.EquivalentTo(expectedRanges),
                 "Claiming multiple batches must not merge or alter the original ExecuteRange boundaries.");
+            if (offset >= 0)
+            {
+                // The stride is exactly two here. Both callbacks of each complete claim run synchronously
+                // on one participant; we need not assume which participant or the order of different claims.
+                for (var i = 0; i + 1 < batches; i += 2)
+                    Assert.That(job.RangeThreads[i + 1], Is.EqualTo(job.RangeThreads[i]),
+                        $"Original batches {i} and {i + 1} belong to the same claim.");
+            }
+        });
+    }
+
+    [Test]
+    public void AdaptiveProcessNowPublishesSelectedClaimGroups()
+    {
+        // 65 original batches at budget 2: stride 2, hence 33 claim groups including the final single batch.
+        const int batchSize = 7;
+        const int batches = 65;
+        const int amount = batches * batchSize - 3;
+        // Inspect the actual scheduler's counter, not a second counter registered by the test. Its value
+        // measures selected claim groups, while AdaptiveRangeCoverage checks the actual job callbacks.
+        var field = typeof(ParallelManager).GetField("AdaptiveClaimsCounter", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var claims = ((Lazy<Counter>) field.GetValue(null)!).Value.WithLabels(nameof(ClaimMetricBulkJob));
+        var before = claims.Value;
+
+        var legacy = new ParallelManager();
+        var legacyJob = new ClaimMetricBulkJob(amount, batchSize);
+        legacy.ProcessNow(legacyJob, amount);
+        Assert.That(claims.Value, Is.EqualTo(before), "Legacy mode does not publish adaptive claim groups.");
+
+        var adaptive = new ParallelManager();
+        adaptive.EnableAdaptiveServerMode(2);
+        var adaptiveJob = new ClaimMetricBulkJob(amount, batchSize);
+        adaptive.ProcessNow(adaptiveJob, amount);
+        Assert.Multiple(() =>
+        {
+            Assert.That(claims.Value - before, Is.EqualTo(33d), "Adaptive mode selected two original batches per claim.");
+            Assert.That(legacyJob.Runs, Is.All.EqualTo(1));
+            Assert.That(adaptiveJob.Runs, Is.All.EqualTo(1));
+            Assert.That(legacyJob.Ranges.ToArray(), Is.EquivalentTo(adaptiveJob.Ranges.ToArray()));
         });
     }
 
@@ -180,7 +226,8 @@ internal sealed class ParallelCallerRuns_Test
 
         try
         {
-            SpinWait.SpinUntil(() => Volatile.Read(ref started) >= Environment.ProcessorCount, TimeSpan.FromSeconds(5));
+            Assert.That(SpinWait.SpinUntil(() => Volatile.Read(ref started) > 0, TimeSpan.FromSeconds(5)), Is.True,
+                "At least one queued blocker must start before exercising the busy pool.");
 
             const int amount = 256;
             var caller = Environment.CurrentManagedThreadId;
