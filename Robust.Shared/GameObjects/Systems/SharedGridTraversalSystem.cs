@@ -18,7 +18,6 @@ public sealed partial class SharedGridTraversalSystem : EntitySystem
     [Dependency] private IGameTiming _timing = default!;
 
     private EntityQuery<TransformComponent> _xformQuery;
-    private EntityQuery<MapGridComponent> _gridQuery;
 
     private EntityUid _recursionGuard;
 
@@ -35,7 +34,6 @@ public sealed partial class SharedGridTraversalSystem : EntitySystem
     {
         base.Initialize();
         _xformQuery = GetEntityQuery<TransformComponent>();
-        _gridQuery = GetEntityQuery<MapGridComponent>();
         SubscribeLocalEvent<TransformStartupEvent>(OnStartup);
     }
 
@@ -96,23 +94,6 @@ public sealed partial class SharedGridTraversalSystem : EntitySystem
         // TODO: This should probably check center of mass.
         DebugTools.Assert(!HasComp<MapGridComponent>(entity));
         DebugTools.Assert(!HasComp<MapComponent>(entity));
-
-        // Fast-path: entity is already parented to a valid non-map grid and still standing on a non-empty tile of it.
-        // Exclude xform.ParentUid == map so entities on planetary maps can still step onto shuttles/grids.
-        if (xform.ParentUid == xform.GridUid &&
-            xform.ParentUid != map &&
-            _gridQuery.TryGetComponent(xform.ParentUid, out var curGrid) &&
-            !TerminatingOrDeleted(xform.ParentUid))
-        {
-            var localPos = xform.LocalPosition;
-            var chunkIndices = SharedMapSystem.GetChunkIndices(localPos, curGrid.ChunkSize);
-            if (curGrid.Chunks.TryGetValue(chunkIndices, out var chunk))
-            {
-                var chunkRelative = SharedMapSystem.GetChunkRelative(localPos, curGrid.ChunkSize);
-                if (!chunk.GetTile(chunkRelative).IsEmpty)
-                    return;
-            }
-        }
 
         var mapPos = xform.ParentUid == xform.MapUid
             ? xform.LocalPosition
