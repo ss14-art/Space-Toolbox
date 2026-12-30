@@ -347,8 +347,8 @@ namespace Robust.Shared.Physics
 
             if (proxy == DynamicTree.Proxy.Free)
                 proxy = _b2Tree.CreateProxy(aabb.Value, uint.MaxValue, item);
-            else
-                _b2Tree.MoveProxy(proxy, aabb.Value);
+            else if (_b2Tree.GetFatAabb(proxy) is not { } currentFat || !currentFat.Contains(aabb.Value))
+                _b2Tree.MoveProxy(proxy, aabb.Value.Enlarged(0.06f));
         }
 
         [Conditional("DEBUG_DYNAMIC_TREE")]
