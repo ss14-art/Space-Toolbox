@@ -17,6 +17,9 @@ public sealed partial class SharedGridTraversalSystem : EntitySystem
     [Dependency] private SharedTransformSystem _transform = default!;
     [Dependency] private IGameTiming _timing = default!;
 
+    private EntityQuery<TransformComponent> _xformQuery;
+    private EntityQuery<MapGridComponent> _gridQuery;
+
     private EntityUid _recursionGuard;
 
     /// <summary>
@@ -31,6 +34,8 @@ public sealed partial class SharedGridTraversalSystem : EntitySystem
     public override void Initialize()
     {
         base.Initialize();
+        _xformQuery = GetEntityQuery<TransformComponent>();
+        _gridQuery = GetEntityQuery<MapGridComponent>();
         SubscribeLocalEvent<TransformStartupEvent>(OnStartup);
     }
 
@@ -92,9 +97,26 @@ public sealed partial class SharedGridTraversalSystem : EntitySystem
         DebugTools.Assert(!HasComp<MapGridComponent>(entity));
         DebugTools.Assert(!HasComp<MapComponent>(entity));
 
+        // Fast-path: entity is already parented to a valid non-map grid and still standing on a non-empty tile of it.
+        // Exclude xform.ParentUid == map so entities on planetary maps can still step onto shuttles/grids.
+        if (xform.ParentUid == xform.GridUid &&
+            xform.ParentUid != map &&
+            _gridQuery.TryGetComponent(xform.ParentUid, out var curGrid) &&
+            !TerminatingOrDeleted(xform.ParentUid))
+        {
+            var localPos = xform.LocalPosition;
+            var chunkIndices = SharedMapSystem.GetChunkIndices(localPos, curGrid.ChunkSize);
+            if (curGrid.Chunks.TryGetValue(chunkIndices, out var chunk))
+            {
+                var chunkRelative = SharedMapSystem.GetChunkRelative(localPos, curGrid.ChunkSize);
+                if (!chunk.GetTile(chunkRelative).IsEmpty)
+                    return;
+            }
+        }
+
         var mapPos = xform.ParentUid == xform.MapUid
             ? xform.LocalPosition
-            : Vector2.Transform(xform.LocalPosition, Transform(xform.ParentUid).LocalMatrix);
+            : Vector2.Transform(xform.LocalPosition, _xformQuery.GetComponent(xform.ParentUid).LocalMatrix);
 
         // Change parent if necessary
         if (_mapSystem.TryFindGridAt(map, mapPos, out var gridUid, out _))

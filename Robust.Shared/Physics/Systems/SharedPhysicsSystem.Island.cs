@@ -744,13 +744,25 @@ public abstract partial class SharedPhysicsSystem
 
         _parallel.ProcessNow(_solveIslandsJob, islands.Length);
 
-        // Update data sequentially
-        for (var i = 0; i < islands.Length; i++)
-        {
-            ref readonly var island = ref islands[i];
+        // Update data sequentially, batching per-grid broadphase tree updates in parallel on server.
+        var deferBroadphase = _netMan.IsServer && islands.Length > 0;
+        if (deferBroadphase)
+            _lookup.BeginDeferredBroadphaseMove();
 
-            UpdateBodies(in island, solvedPositions, solvedAngles, linearVelocities, angularVelocities);
-            SleepBodies(in island, sleepStatus);
+        try
+        {
+            for (var i = 0; i < islands.Length; i++)
+            {
+                ref readonly var island = ref islands[i];
+
+                UpdateBodies(in island, solvedPositions, solvedAngles, linearVelocities, angularVelocities);
+                SleepBodies(in island, sleepStatus);
+            }
+        }
+        finally
+        {
+            if (deferBroadphase)
+                _lookup.FlushDeferredBroadphaseMove();
         }
     }
 
