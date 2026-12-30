@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using System.Threading;
 using Robust.Shared.Containers;
 using Robust.Shared.IoC;
 using Robust.Shared.Map;
@@ -14,6 +15,7 @@ using Robust.Shared.Physics.Components;
 using Robust.Shared.Physics.Dynamics;
 using Robust.Shared.Physics.Events;
 using Robust.Shared.Physics.Systems;
+using Robust.Shared.Threading;
 using Robust.Shared.Timing;
 using Robust.Shared.Utility;
 
@@ -78,6 +80,7 @@ public sealed partial class EntityLookupSystem : EntitySystem
     [Dependency] private SharedContainerSystem _container = default!;
     [Dependency] private FixtureSystem _fixtures = default!;
     [Dependency] private SharedMapSystem _map = default!;
+    [Dependency] private IParallelManager _parallel = default!;
     [Dependency] private SharedPhysicsSystem _physics = default!;
     [Dependency] private SharedTransformSystem _transform = default!;
 
@@ -108,6 +111,11 @@ public sealed partial class EntityLookupSystem : EntitySystem
 
     private bool _caughtError;
 
+    private bool _deferPhysicsMoves;
+    private readonly Dictionary<EntityUid, List<DeferredPhysicsMove>> _deferredByBroadphase = new();
+    private readonly List<EntityUid> _deferredActiveBroadphases = new();
+    private DeferredBroadphaseMoveJob _deferredMoveJob = default!;
+
     public override void Initialize()
     {
         base.Initialize();
@@ -120,6 +128,7 @@ public sealed partial class EntityLookupSystem : EntitySystem
         _metaQuery = GetEntityQuery<MetaDataComponent>();
         _physicsQuery = GetEntityQuery<PhysicsComponent>();
         _xformQuery = GetEntityQuery<TransformComponent>();
+        _deferredMoveJob = new DeferredBroadphaseMoveJob();
 
         SubscribeLocalEvent<BroadphaseComponent, EntityTerminatingEvent>(OnBroadphaseTerminating);
         SubscribeLocalEvent<BroadphaseComponent, ComponentShutdown>(OnBroadphaseShutdown);
@@ -159,6 +168,155 @@ public sealed partial class EntityLookupSystem : EntitySystem
         base.Shutdown();
         EntityManager.EntityInitialized -= OnEntityInit;
         _transform.OnBeforeMoveEvent -= OnMove;
+        _deferredMoveJob.Dispose();
+    }
+
+    internal void BeginDeferredBroadphaseMove()
+    {
+        _deferPhysicsMoves = true;
+    }
+
+    internal void FlushDeferredBroadphaseMove()
+    {
+        _deferPhysicsMoves = false;
+
+        if (_deferredActiveBroadphases.Count == 0)
+            return;
+
+        _deferredMoveJob.Batches.Clear();
+        for (var i = 0; i < _deferredActiveBroadphases.Count; i++)
+        {
+            var broadUid = _deferredActiveBroadphases[i];
+            var list = _deferredByBroadphase[broadUid];
+            if (list.Count == 0)
+                continue;
+
+            if (_broadQuery.TryGetComponent(broadUid, out var bp))
+            {
+                _deferredMoveJob.Batches.Add((broadUid, bp, list));
+            }
+            else
+            {
+                list.Clear();
+            }
+        }
+        _deferredActiveBroadphases.Clear();
+
+        if (_deferredMoveJob.Batches.Count > 0)
+        {
+            _parallel.ProcessNow(_deferredMoveJob, _deferredMoveJob.Batches.Count);
+
+            var moveBuffer = _physics.MoveBuffer;
+            foreach (var threadProxies in _deferredMoveJob.MovedProxies.Values)
+            {
+                for (var i = 0; i < threadProxies.Count; i++)
+                {
+                    moveBuffer.Add(threadProxies[i]);
+                }
+
+                threadProxies.Clear();
+            }
+
+            foreach (var threadFallback in _deferredMoveJob.Fallbacks.Values)
+            {
+                for (var i = 0; i < threadFallback.Count; i++)
+                {
+                    var fb = threadFallback[i];
+                    if (!fb.Body.Deleted && fb.Body.CanCollide && _broadQuery.TryGetComponent(fb.BroadUid, out var bp))
+                    {
+                        var broadphaseTransform = new Transform(fb.Xform.LocalPosition, fb.Xform.LocalRotation);
+                        AddOrMoveProxies((fb.Uid, fb.Body, fb.Xform), fb.FixtureId, fb.Fixture, bp.DynamicTree, broadphaseTransform);
+                    }
+                }
+
+                threadFallback.Clear();
+            }
+
+            for (var i = 0; i < _deferredMoveJob.Batches.Count; i++)
+            {
+                _deferredMoveJob.Batches[i].Moves.Clear();
+            }
+
+            _deferredMoveJob.Batches.Clear();
+        }
+    }
+
+    private readonly record struct DeferredPhysicsMove(
+        EntityUid Uid,
+        TransformComponent Xform,
+        PhysicsComponent Body,
+        FixturesComponent Fixtures);
+
+    private readonly record struct DeferredProxyFallback(
+        EntityUid Uid,
+        EntityUid BroadUid,
+        TransformComponent Xform,
+        PhysicsComponent Body,
+        string FixtureId,
+        Fixture Fixture);
+
+    private sealed class DeferredBroadphaseMoveJob : IParallelRobustJob, IDisposable
+    {
+        public readonly List<(EntityUid BroadUid, BroadphaseComponent Broadphase, List<DeferredPhysicsMove> Moves)> Batches = new();
+        public readonly ThreadLocal<List<FixtureProxy>> MovedProxies = new(() => new List<FixtureProxy>(64), trackAllValues: true);
+        public readonly ThreadLocal<List<DeferredProxyFallback>> Fallbacks = new(() => new List<DeferredProxyFallback>(4), trackAllValues: true);
+
+        public int BatchSize => 1;
+        public int MinimumBatchParallel => 1;
+
+        public void Execute(int index)
+        {
+            var (broadUid, broadphase, moves) = Batches[index];
+            var tree = broadphase.DynamicTree;
+            var localProxies = MovedProxies.Value!;
+            var localFallbacks = Fallbacks.Value!;
+
+            for (var mIdx = 0; mIdx < moves.Count; mIdx++)
+            {
+                var m = moves[mIdx];
+                if (m.Body.Deleted ||
+                    !m.Body.CanCollide ||
+                    m.Body.BodyType == BodyType.Static ||
+                    m.Xform.Broadphase is not { Valid: true } bp ||
+                    bp.Uid != broadUid ||
+                    m.Xform.ParentUid != broadUid)
+                {
+                    continue;
+                }
+
+                var broadphaseTransform = new Transform(m.Xform.LocalPosition, m.Xform.LocalRotation);
+                foreach (var (id, fixture) in m.Fixtures.Fixtures)
+                {
+                    if (fixture.ProxyCount > 0 &&
+                        ReferenceEquals(fixture.ProxyTree, tree) &&
+                        fixture.ProxyCount == fixture.Shape.ChildCount)
+                    {
+                        for (var i = 0; i < fixture.ProxyCount; i++)
+                        {
+                            var bounds = fixture.Shape.ComputeAABB(broadphaseTransform, i);
+                            var proxy = fixture.Proxies[i];
+                            if (!proxy.AABB.Equals(bounds))
+                            {
+                                tree.MoveProxy(proxy.ProxyId, bounds);
+                                proxy.AABB = bounds;
+                            }
+
+                            localProxies.Add(proxy);
+                        }
+                    }
+                    else
+                    {
+                        localFallbacks.Add(new DeferredProxyFallback(m.Uid, broadUid, m.Xform, m.Body, id, fixture));
+                    }
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            MovedProxies.Dispose();
+            Fallbacks.Dispose();
+        }
     }
 
     #region DynamicTree
@@ -585,6 +743,26 @@ public sealed partial class EntityLookupSystem : EntitySystem
 
         if (args.ParentChanged)
             UpdateParent(args.Sender, args.Component);
+        else if (_deferPhysicsMoves &&
+                 args.Component.ChildCount == 0 &&
+                 args.Component.Broadphase is { Valid: true, CanCollide: true, Static: false } oldBroad &&
+                 args.Component.ParentUid == oldBroad.Uid &&
+                 _physicsQuery.TryGetComponent(args.Sender, out var deferBody) &&
+                 deferBody.CanCollide &&
+                 deferBody.BodyType != BodyType.Static &&
+                 _fixturesQuery.TryGetComponent(args.Sender, out var deferFixtures))
+        {
+            if (!_deferredByBroadphase.TryGetValue(oldBroad.Uid, out var bucket))
+            {
+                bucket = new List<DeferredPhysicsMove>(16);
+                _deferredByBroadphase[oldBroad.Uid] = bucket;
+            }
+
+            if (bucket.Count == 0)
+                _deferredActiveBroadphases.Add(oldBroad.Uid);
+
+            bucket.Add(new DeferredPhysicsMove(args.Sender, args.Component, deferBody, deferFixtures));
+        }
         else
             UpdateEntityTree(args.Sender, args.Component);
     }

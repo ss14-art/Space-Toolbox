@@ -41,7 +41,7 @@ public sealed class DynamicTreeBroadPhase : IBroadPhase
         return proxyId;
     }
 
-    private const float DynamicFatAabbMargin = 0.06f;
+    private const float DynamicFatAabbMargin = 0.12f;
 
     public void MoveProxy(DynamicTree.Proxy proxy, in Box2 aabb)
     {

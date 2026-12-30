@@ -267,6 +267,7 @@ namespace Robust.Shared.Physics.Systems
 
             _contactJob.MoveBuffer.Clear();
             _contactJob.BroadphaseWorldMatrices.Clear();
+            _contactJob.BroadphaseInvWorldMatrices.Clear();
 
             foreach (var proxy in moveBuffer)
             {
@@ -274,7 +275,9 @@ namespace Robust.Shared.Physics.Systems
                     proxyXform.Broadphase?.Uid is { } bUid &&
                     !_contactJob.BroadphaseWorldMatrices.ContainsKey(bUid))
                 {
-                    _contactJob.BroadphaseWorldMatrices[bUid] = _transform.GetWorldMatrix(bUid);
+                    var (_, _, worldMat, invMat) = _transform.GetWorldPositionRotationMatrixWithInv(bUid);
+                    _contactJob.BroadphaseWorldMatrices[bUid] = worldMat;
+                    _contactJob.BroadphaseInvWorldMatrices[bUid] = invMat;
                 }
 
                 _contactJob.MoveBuffer.Add(proxy);
@@ -388,6 +391,10 @@ namespace Robust.Shared.Physics.Systems
             if (proxyBroad.Owner == broadphase)
             {
                 aabb = proxy.AABB;
+            }
+            else if (_contactJob.BroadphaseInvWorldMatrices.TryGetValue(broadphase, out var cachedInv))
+            {
+                aabb = cachedInv.TransformBox(worldAABB);
             }
             else
             {
@@ -745,6 +752,7 @@ namespace Robust.Shared.Physics.Systems
             public readonly List<FixtureProxy> MoveBuffer = new();
 
             public readonly Dictionary<EntityUid, Matrix3x2> BroadphaseWorldMatrices = new();
+            public readonly Dictionary<EntityUid, Matrix3x2> BroadphaseInvWorldMatrices = new();
 
             public readonly ThreadLocal<List<(FixtureProxy, FixtureProxy, PairFlag)>> Pairs = new(() => new List<(FixtureProxy, FixtureProxy, PairFlag)>(32), trackAllValues: true);
 
