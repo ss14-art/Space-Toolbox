@@ -187,8 +187,7 @@ public sealed partial class EntityLookupSystem : EntitySystem
         for (var i = 0; i < _deferredActiveBroadphases.Count; i++)
         {
             var broadUid = _deferredActiveBroadphases[i];
-            var list = _deferredByBroadphase[broadUid];
-            if (list.Count == 0)
+            if (!_deferredByBroadphase.TryGetValue(broadUid, out var list) || list.Count == 0)
                 continue;
 
             if (_broadQuery.TryGetComponent(broadUid, out var bp))
