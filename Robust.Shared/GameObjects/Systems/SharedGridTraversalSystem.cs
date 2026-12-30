@@ -97,8 +97,10 @@ public sealed partial class SharedGridTraversalSystem : EntitySystem
         DebugTools.Assert(!HasComp<MapGridComponent>(entity));
         DebugTools.Assert(!HasComp<MapComponent>(entity));
 
-        // Fast-path: entity is already parented to a valid grid and still standing on a non-empty tile of it.
+        // Fast-path: entity is already parented to a valid non-map grid and still standing on a non-empty tile of it.
+        // Exclude xform.ParentUid == map so entities on planetary maps can still step onto shuttles/grids.
         if (xform.ParentUid == xform.GridUid &&
+            xform.ParentUid != map &&
             _gridQuery.TryGetComponent(xform.ParentUid, out var curGrid) &&
             !TerminatingOrDeleted(xform.ParentUid))
         {

@@ -198,6 +198,7 @@ public sealed partial class EntityLookupSystem : EntitySystem
             else
             {
                 list.Clear();
+                _deferredByBroadphase.Remove(broadUid);
             }
         }
         _deferredActiveBroadphases.Clear();
@@ -222,7 +223,14 @@ public sealed partial class EntityLookupSystem : EntitySystem
                 for (var i = 0; i < threadFallback.Count; i++)
                 {
                     var fb = threadFallback[i];
-                    if (!fb.Body.Deleted && fb.Body.CanCollide && _broadQuery.TryGetComponent(fb.BroadUid, out var bp))
+                    if (!fb.Body.Deleted &&
+                        !fb.Fixtures.Deleted &&
+                        fb.Body.CanCollide &&
+                        fb.Body.BodyType != BodyType.Static &&
+                        fb.Xform.ParentUid == fb.BroadUid &&
+                        fb.Xform.Broadphase is { Valid: true } fbBp &&
+                        fbBp.Uid == fb.BroadUid &&
+                        _broadQuery.TryGetComponent(fb.BroadUid, out var bp))
                     {
                         var broadphaseTransform = new Transform(fb.Xform.LocalPosition, fb.Xform.LocalRotation);
                         AddOrMoveProxies((fb.Uid, fb.Body, fb.Xform), fb.FixtureId, fb.Fixture, bp.DynamicTree, broadphaseTransform);
@@ -252,6 +260,7 @@ public sealed partial class EntityLookupSystem : EntitySystem
         EntityUid BroadUid,
         TransformComponent Xform,
         PhysicsComponent Body,
+        FixturesComponent Fixtures,
         string FixtureId,
         Fixture Fixture);
 
@@ -275,6 +284,7 @@ public sealed partial class EntityLookupSystem : EntitySystem
             {
                 var m = moves[mIdx];
                 if (m.Body.Deleted ||
+                    m.Fixtures.Deleted ||
                     !m.Body.CanCollide ||
                     m.Body.BodyType == BodyType.Static ||
                     m.Xform.Broadphase is not { Valid: true } bp ||
@@ -306,7 +316,7 @@ public sealed partial class EntityLookupSystem : EntitySystem
                     }
                     else
                     {
-                        localFallbacks.Add(new DeferredProxyFallback(m.Uid, broadUid, m.Xform, m.Body, id, fixture));
+                        localFallbacks.Add(new DeferredProxyFallback(m.Uid, broadUid, m.Xform, m.Body, m.Fixtures, id, fixture));
                     }
                 }
             }
@@ -323,6 +333,7 @@ public sealed partial class EntityLookupSystem : EntitySystem
 
     private void OnBroadphaseTerminating(EntityUid uid, BroadphaseComponent component, ref EntityTerminatingEvent args)
     {
+        _deferredByBroadphase.Remove(uid);
         var xform = _xformQuery.GetComponent(uid);
         ClearBroadphaseProxies(component.StaticTree);
         ClearBroadphaseProxies(component.DynamicTree);
@@ -332,6 +343,7 @@ public sealed partial class EntityLookupSystem : EntitySystem
 
     private void OnBroadphaseShutdown(EntityUid uid, BroadphaseComponent component, ref ComponentShutdown args)
     {
+        _deferredByBroadphase.Remove(uid);
         var xform = _xformQuery.GetComponent(uid);
         ClearBroadphaseProxies(component.StaticTree);
         ClearBroadphaseProxies(component.DynamicTree);
