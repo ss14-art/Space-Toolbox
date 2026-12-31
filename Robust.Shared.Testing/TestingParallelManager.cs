@@ -78,4 +78,6 @@ public sealed class TestingParallelManager : IParallelManagerInternal
     public void Initialize()
     {
     }
+
+    public void InitializeServer() => Initialize();
 }

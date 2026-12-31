@@ -71,6 +71,7 @@ public interface IParallelManager
 internal interface IParallelManagerInternal : IParallelManager
 {
     void Initialize();
+    void InitializeServer();
 }
 
 internal sealed partial class ParallelManager : IParallelManagerInternal
@@ -84,6 +85,15 @@ internal sealed partial class ParallelManager : IParallelManagerInternal
     public static readonly ManualResetEventSlim DummyResetEvent = new(true);
 
     private ISawmill _sawmill = default!;
+    private bool _adaptiveServer;
+    private int _serverProcessorCount;
+
+    // Created only when the server experiment is actually used (not by stock clients).
+    private static readonly Lazy<Counter> AdaptiveClaimsCounter = new(() => Metrics.CreateCounter(
+        "robust_parallel_adaptive_claim_ranges_total",
+        "Contiguous claim ranges used by the experimental server scheduler",
+        new CounterConfiguration { LabelNames = new[] { "job" } }));
+    private readonly ConcurrentDictionary<Type, Counter.Child> _adaptiveClaimMetrics = new();
 
     // Without pooling it's hard to keep task allocations down for classes
     // This lets us avoid re-allocating the ManualResetEventSlims constantly when we just need a way to signal job completion
@@ -132,6 +142,28 @@ internal sealed partial class ParallelManager : IParallelManagerInternal
         _cfg.OnValueChanged(CVars.ThreadParallelCount, UpdateCVar, true);
     }
 
+    /// <summary>Server-only, restart-scoped opt-in. The normal client initialization path is unchanged.</summary>
+    public void InitializeServer()
+    {
+        var mode = Environment.GetEnvironmentVariable("SPACE_TOOLBOX_SERVER_SCHEDULER");
+        if (mode == "adaptive")
+            EnableAdaptiveServerMode(Environment.ProcessorCount);
+        Initialize();
+        if (_adaptiveServer)
+            _sawmill.Info($"Experimental server scheduler: {mode}, CPU budget {ParallelProcessCount}");
+    }
+
+    /// <summary>Configure before initialization, or in isolated scheduler tests.</summary>
+    internal void EnableAdaptiveServerMode(int processorCount)
+    {
+        if (_adaptiveServer)
+            throw new InvalidOperationException("Server adaptive scheduling is already configured.");
+
+        _adaptiveServer = true;
+        _serverProcessorCount = ServerParallelPolicy.NormalizeProcessorCount(processorCount);
+        ParallelProcessCount = ServerParallelPolicy.Budget(0, _serverProcessorCount);
+    }
+
     public void AddAndInvokeParallelCountChanged(Action changed)
     {
         ParallelCountChanged += changed;
@@ -160,6 +192,16 @@ internal sealed partial class ParallelManager : IParallelManagerInternal
     private void UpdateCVar(int value)
     {
         var oldCount = ParallelProcessCount;
+        if (_adaptiveServer)
+        {
+            // The original automatic CVar read the available ThreadPool maximum (often 32767),
+            // not the available logical CPU count. Do not constrain the process-wide ThreadPool:
+            // networking, database I/O and other async continuations must remain independent.
+            ParallelProcessCount = ServerParallelPolicy.Budget(value, _serverProcessorCount);
+            if (oldCount != ParallelProcessCount)
+                ParallelCountChanged?.Invoke();
+            return;
+        }
         ThreadPool.GetAvailableThreads(out var oldWorker, out var oldCompletion);
         ParallelProcessCount = value == 0 ? oldWorker : value;
 
@@ -218,9 +260,12 @@ internal sealed partial class ParallelManager : IParallelManagerInternal
         // of the last tick, while this thread slept. Now the caller claims batches as well and only waits for the
         // ones a worker has started.
         var batchCount = (int) MathF.Ceiling(batches);
-        var helpers = Math.Min(batchCount - 1, Math.Max(1, Math.Min(ParallelProcessCount, Environment.ProcessorCount)));
+        var helpers = _adaptiveServer
+            ? ServerParallelPolicy.Helpers(batchCount, ParallelProcessCount)
+            : Math.Min(batchCount - 1, Math.Max(1, Math.Min(ParallelProcessCount, Environment.ProcessorCount)));
+        var claimSize = _adaptiveServer ? ServerParallelPolicy.ClaimSize(batchCount, helpers + 1) : 1;
         var run = _claimPool.Get();
-        run.Start(_sawmill, job, amount, job.BatchSize, batchCount, helpers + 1, _claimPool);
+        run.Start(_sawmill, job, amount, job.BatchSize, batchCount, helpers + 1, claimSize, _claimPool);
 
         for (var i = 0; i < helpers; i++)
         {
@@ -237,6 +282,12 @@ internal sealed partial class ParallelManager : IParallelManagerInternal
 
         var metrics = GetMetrics(job.GetType());
         metrics.Batches.Inc(batchCount);
+        if (_adaptiveServer)
+        {
+            // Each range claims a bounded number of original batches, all of which still execute independently.
+            _adaptiveClaimMetrics.GetOrAdd(job.GetType(), type => AdaptiveClaimsCounter.Value.WithLabels(type.Name))
+                .Inc(((long) batchCount + claimSize - 1) / claimSize);
+        }
         metrics.CallerBatches.Inc(ran);
         metrics.Wait.Observe(waitStart == 0 ? 0 : Stopwatch.GetElapsedTime(waitStart).TotalSeconds);
         run.Release();
@@ -411,6 +462,8 @@ internal sealed partial class ParallelManager : IParallelManagerInternal
         private int _batchSize;
         private int _batches;
         private int _next;
+        private long _nextRange;
+        private int _claimSize;
         private int _done;
         private int _refs;
 
@@ -424,6 +477,7 @@ internal sealed partial class ParallelManager : IParallelManagerInternal
             int batchSize,
             int batches,
             int refs,
+            int claimSize,
             ObjectPool<ClaimingRun> pool)
         {
             _sawmill = sawmill;
@@ -433,6 +487,8 @@ internal sealed partial class ParallelManager : IParallelManagerInternal
             _batches = batches;
             _pool = pool;
             _next = 0;
+            _nextRange = 0;
+            _claimSize = claimSize;
             _done = 0;
             _refs = refs;
             Done.Reset();
@@ -441,6 +497,9 @@ internal sealed partial class ParallelManager : IParallelManagerInternal
         /// <summary>Runs batches until none are left to claim, and returns how many this thread ran.</summary>
         public int RunBatches()
         {
+            if (_claimSize > 1)
+                return RunClaimRanges();
+
             var ran = 0;
             while (true)
             {
@@ -467,10 +526,53 @@ internal sealed partial class ParallelManager : IParallelManagerInternal
             }
         }
 
+        /// <summary>
+        /// Claim consecutive ORIGINAL batches at once, not a larger ExecuteRange call: exception isolation,
+        /// job-specific batch boundaries and exactly-once completion remain identical to the legacy path.
+        /// A 64-bit claim cursor avoids integer wraparound at the end of large jobs.
+        /// </summary>
+        private int RunClaimRanges()
+        {
+            var ran = 0;
+            while (true)
+            {
+                var first = Interlocked.Add(ref _nextRange, _claimSize) - _claimSize;
+                if (first >= _batches)
+                    return ran;
+
+                var endBatch = (int) Math.Min(first + _claimSize, _batches);
+                var begin = (int) first;
+                for (var index = begin; index < endBatch; index++)
+                {
+                    var start = index * _batchSize;
+                    var end = (int) Math.Min((long) start + _batchSize, _amount);
+                    try
+                    {
+                        _job.ExecuteRange(start, end);
+                    }
+                    catch (Exception exc)
+                    {
+                        _sawmill.Error($"Exception in ParallelManager: {exc}");
+                    }
+                }
+
+                var count = endBatch - begin;
+                ran += count;
+                if (Interlocked.Add(ref _done, count) == _batches)
+                    Done.Set();
+            }
+        }
+
         public void Execute()
         {
-            RunBatches();
-            Release();
+            try
+            {
+                RunBatches();
+            }
+            finally
+            {
+                Release();
+            }
         }
 
         /// <summary>Lets go of the run; the last holder returns it to the pool.</summary>
