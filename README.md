@@ -1,6 +1,7 @@
 <div align="center">
 
-<img alt="Space-Toolbox" width="520" src="https://raw.githubusercontent.com/space-wizards/asset-dump/3dd3078e49e3a7e06709a6e0fc6e3223d8d44ca2/robust.png">
+<img alt="Space-Toolbox" width="520" src="https://github.com/user-attachments/assets/a98304df-f5b7-4be3-8109-d5072f0bff02" />
+
 
 **Собственный движок для [Open-Space](https://github.com/ss14-art/ss14-core) на базе QuietToolbox и RobustToolbox 300.0.0**
 
