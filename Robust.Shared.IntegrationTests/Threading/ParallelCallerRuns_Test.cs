@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
 using NUnit.Framework;
 using Prometheus;
+using Robust.Shared.Analyzers;
 using Robust.Shared.Threading;
 
 namespace Robust.Shared.IntegrationTests.Threading;
@@ -31,20 +33,29 @@ internal sealed class ParallelCallerRuns_Test
         }
     }
 
+    [Virtual]
     private class RecordingBulkJob(int amount, int batchSize) : IParallelBulkRobustJob
     {
         public readonly int[] Runs = new int[amount];
-        public readonly int[] RangeThreads = new int[(amount + batchSize - 1) / batchSize];
         public readonly ConcurrentQueue<(int Start, int End)> Ranges = new();
+        // Each thread appends only to its own list, recording exact per-participant execution order.
+        public readonly ConcurrentDictionary<int, List<int>> ThreadBatches = new();
         public int BatchSize => batchSize;
 
         public void ExecuteRange(int startIndex, int endIndex)
         {
             Ranges.Enqueue((startIndex, endIndex));
-            RangeThreads[startIndex / batchSize] = Environment.CurrentManagedThreadId;
+            ThreadBatches.GetOrAdd(Environment.CurrentManagedThreadId, _ => new List<int>())
+                .Add(startIndex / batchSize);
             for (var index = startIndex; index < endIndex; index++)
                 Interlocked.Increment(ref Runs[index]);
         }
+    }
+
+    private static Counter.Child GetAdaptiveClaimsCounter(string jobName)
+    {
+        var field = typeof(ParallelManager).GetField("AdaptiveClaimsCounter", BindingFlags.NonPublic | BindingFlags.Static)!;
+        return ((Lazy<Counter>) field.GetValue(null)!).Value.WithLabels(jobName);
     }
 
     // Separate type name isolates the existing production metric label from all other job tests.
@@ -137,9 +148,13 @@ internal sealed class ParallelCallerRuns_Test
         var parallel = new ParallelManager();
         parallel.EnableAdaptiveServerMode(cpus);
         var job = new RecordingBulkJob(amount, batchSize);
+        var claims = GetAdaptiveClaimsCounter(nameof(RecordingBulkJob));
+        var claimsBefore = claims.Value;
 
         parallel.ProcessNow(job, amount);
 
+        var expectedStride = offset < 0 ? 1 : 2;
+        var expectedClaims = (double) (((long) batches + expectedStride - 1) / expectedStride);
         var expectedRanges = Enumerable.Range(0, batches)
             .Select(i => (Start: i * batchSize, End: Math.Min((i + 1) * batchSize, amount)));
         Assert.Multiple(() =>
@@ -147,13 +162,26 @@ internal sealed class ParallelCallerRuns_Test
             Assert.That(job.Runs, Is.All.EqualTo(1));
             Assert.That(job.Ranges.ToArray(), Is.EquivalentTo(expectedRanges),
                 "Claiming multiple batches must not merge or alter the original ExecuteRange boundaries.");
+            Assert.That(claims.Value - claimsBefore, Is.EqualTo(expectedClaims),
+                $"Expected {expectedClaims} claims for {batches} batches at stride {expectedStride}.");
             if (offset >= 0)
             {
-                // The stride is exactly two here. Both callbacks of each complete claim run synchronously
-                // on one participant; we need not assume which participant or the order of different claims.
-                for (var i = 0; i + 1 < batches; i += 2)
-                    Assert.That(job.RangeThreads[i + 1], Is.EqualTo(job.RangeThreads[i]),
-                        $"Original batches {i} and {i + 1} belong to the same claim.");
+                // The stride is two here: each complete claim must execute (2k, 2k+1) consecutively on one participant.
+                foreach (var sequence in job.ThreadBatches.Values)
+                {
+                    for (var idx = 0; idx < sequence.Count; idx++)
+                    {
+                        var batch = sequence[idx];
+                        if (batch % 2 == 0 && batch + 1 < batches)
+                        {
+                            Assert.That(idx + 1, Is.LessThan(sequence.Count),
+                                $"Batch {batch} must be immediately followed by {batch + 1} on the same participant.");
+                            Assert.That(sequence[idx + 1], Is.EqualTo(batch + 1),
+                                $"Batch {batch} and {batch + 1} belong to the same two-batch claim.");
+                            idx++;
+                        }
+                    }
+                }
             }
         });
     }
@@ -167,8 +195,7 @@ internal sealed class ParallelCallerRuns_Test
         const int amount = batches * batchSize - 3;
         // Inspect the actual scheduler's counter, not a second counter registered by the test. Its value
         // measures selected claim groups, while AdaptiveRangeCoverage checks the actual job callbacks.
-        var field = typeof(ParallelManager).GetField("AdaptiveClaimsCounter", BindingFlags.NonPublic | BindingFlags.Static)!;
-        var claims = ((Lazy<Counter>) field.GetValue(null)!).Value.WithLabels(nameof(ClaimMetricBulkJob));
+        var claims = GetAdaptiveClaimsCounter(nameof(ClaimMetricBulkJob));
         var before = claims.Value;
 
         var legacy = new ParallelManager();
